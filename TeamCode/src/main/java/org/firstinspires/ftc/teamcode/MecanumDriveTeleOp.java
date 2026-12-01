@@ -81,7 +81,7 @@ public class MecanumDriveTeleOp extends OpMode {
         LBmotor.setDirection(DcMotorSimple.Direction.REVERSE);
         LUmotor.setDirection(DcMotorSimple.Direction.REVERSE);
         RBmotor.setDirection(DcMotorSimple.Direction.FORWARD);
-        RUmotor.setDirection(DcMotorSimple.Direction.REVERSE);
+        RUmotor.setDirection(DcMotorSimple.Direction.FORWARD);
 
 
         DcMotor[] driveMotors = {LBmotor, LUmotor, RBmotor, RUmotor};
