@@ -123,6 +123,21 @@ public class MecanumDriveTeleOp extends OpMode {
         } else {
             telemetry.addData("Limelight", "No Targets");
         }*/
+
+        // [Minhua 12/2/2026] This is the canonical PedroPathing driving code:
+        /*
+        import com.pedropathing.follower.Follower; // at top of this program
+        private Follower follower;
+        follower = Constants.createFollower(hardwareMap);
+        follower.startTeleOpDrive();
+        follower.setTeleOpDrive(
+                        -gamepad1.left_stick_y,
+                        -gamepad1.left_stick_x,
+                        -gamepad1.right_stick_x,
+                        false // isRobotCentric = false -> Field centric driving
+                );
+         */
+
         double denom = Math.max(Math.abs(y) + Math.abs(x) + Math.abs(rx), 1.0);
         LUmotor.setPower((y + x + rx) / denom);
         LBmotor.setPower((y - x + rx) / denom);
