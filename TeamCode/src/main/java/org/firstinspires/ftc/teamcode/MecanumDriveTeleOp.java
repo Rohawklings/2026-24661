@@ -57,6 +57,7 @@ public class MecanumDriveTeleOp extends OpMode {
 
     @Override
     public void init() {
+
         /*
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
         limelight.setPollRateHz(100);
@@ -112,6 +113,7 @@ public class MecanumDriveTeleOp extends OpMode {
 
     @Override
     public void loop() {
+
         double y = -gamepad1.left_stick_y;
 
         double x = gamepad1.left_stick_x * 1.1;
@@ -225,10 +227,10 @@ public class MecanumDriveTeleOp extends OpMode {
             depollinator.setPosition(0.0);
             depolStart=0;
         }
-        /*
+
         //range tester
         if(gamepad1.dpadLeftWasPressed()){depollinator.setPosition(depollinator.getPosition()+0.1);}
-        if(gamepad1.dpadRightWasPressed()){depollinator.setPosition(depollinator.getPosition()-0.1);}*/
+        if(gamepad1.dpadRightWasPressed()){depollinator.setPosition(depollinator.getPosition()-0.1);}
         telemetry.addData("Intake power", intakePower);
         telemetry.addData("Intake state", intc);
         telemetry.addData("Flywheel on / ready", "%b / %b", flywheelOn, flywheelReady);
@@ -238,6 +240,7 @@ public class MecanumDriveTeleOp extends OpMode {
         telemetry.addData("Gate pos / target", "%d / %d",
                 transfer.getCurrentPosition(), gateTarget);
         telemetry.addData("Motor power: ", "LU: %.2f LB: %.2f RU: %.2f RB: %.2f", LUmotor.getPower(), LBmotor.getPower(), RUmotor.getPower(), RBmotor.getPower());
+        telemetry.addData("GP VIOLATION", "shit");
         telemetry.update();
     }
 
