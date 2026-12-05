@@ -63,7 +63,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     public void set_motor_orientations_PIDF_and_zero_power_behavior(
             DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight,
-            DcMotorEx ShootLeft, DcMotorEx ShootRight, DcMotor Intake, DcMotor Gate,
+            DcMotorEx Shoot, DcMotor Intake, DcMotor Gate,
             Servo HoodLeft, Servo HoodRight //, HardwareMap hardwareMap
     ) {
         // Orient motors
@@ -72,8 +72,7 @@ public class ftc_2025_functions extends LinearOpMode {
         BackLeft.setDirection(DcMotor.Direction.REVERSE);
         BackRight.setDirection(DcMotor.Direction.FORWARD);
 
-        ShootLeft.setDirection(DcMotorEx.Direction.FORWARD);
-        ShootRight.setDirection(DcMotorEx.Direction.REVERSE);
+        Shoot.setDirection(DcMotorEx.Direction.FORWARD);
 
         Intake.setDirection(DcMotor.Direction.FORWARD);
         Gate.setDirection(DcMotor.Direction.FORWARD);
@@ -85,15 +84,12 @@ public class ftc_2025_functions extends LinearOpMode {
         FrontRight.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         BackLeft.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         BackRight.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        ShootLeft.setZeroPowerBehavior(DcMotorEx.ZeroPowerBehavior.BRAKE);
-        ShootRight.setZeroPowerBehavior(DcMotorEx.ZeroPowerBehavior.BRAKE);
+        Shoot.setZeroPowerBehavior(DcMotorEx.ZeroPowerBehavior.BRAKE);
         Intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
         // Set shooter PIDF coefs
-        ShootRight.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        ShootLeft.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        ShootLeft.setVelocityPIDFCoefficients(pidf_p, 0, 0, pidf_f);
-        ShootRight.setVelocityPIDFCoefficients(pidf_p, 0, 0, pidf_f);
+        Shoot.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        Shoot.setVelocityPIDFCoefficients(pidf_p, 0, 0, pidf_f);
     }
 
     // gate function
@@ -578,31 +574,26 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Shoot functions
     public void set_shooter_speed(
-            double rpm, boolean wait_till_reach_tgt_rpm, DcMotorEx ShootLeft, DcMotorEx ShootRight,
-            Telemetry telemetry, Gamepad gamepad1) {
+            double rpm, boolean wait_till_reach_tgt_rpm, DcMotorEx Shoot,         Telemetry telemetry, Gamepad gamepad1) {
         double tps = convert_rpm_to_tps(rpm);
-        ShootLeft.setVelocity(tps);
-        ShootRight.setVelocity(tps);
+        Shoot.setVelocity(tps);
 
         if (wait_till_reach_tgt_rpm) {
-            wait_till_shooter_reach_tgt_rpm(rpm, ShootLeft, ShootRight, telemetry, gamepad1);
+            wait_till_shooter_reach_tgt_rpm(rpm, Shoot, telemetry, gamepad1);
         }
     }
     public void wait_till_shooter_reach_tgt_rpm (
-            double rpm, DcMotorEx ShootLeft, DcMotorEx ShootRight, Telemetry telemetry,
+            double rpm, DcMotorEx Shoot, Telemetry telemetry,
             Gamepad gamepad1) {
         double tps = convert_rpm_to_tps(rpm);
-        double shooter_left_act_vel = ShootLeft.getVelocity();
-        double shooter_right_act_vel = ShootRight.getVelocity();
+        double shooter_act_vel = Shoot.getVelocity();
 //        while (Math.abs(shooter_left_act_vel / tps - 1) > 0.01
 //                && Math.abs(shooter_right_act_vel / tps - 1) > 0.01) {
-        while (Math.abs((shooter_left_act_vel + shooter_right_act_vel) / (2 * tps) - 1) > 0.01) {
+        while (Math.abs((shooter_act_vel ) / ( tps) - 1) > 0.01) {
             sleep(50);
-            shooter_left_act_vel = ShootLeft.getVelocity();
-            shooter_right_act_vel = ShootRight.getVelocity();
+            shooter_act_vel = Shoot.getVelocity();
             telemetry.addData("Shooter want speed (rpm)", rpm);
-            telemetry.addData("Shooter left actual speed (rpm)", convert_tps_to_rpm(shooter_left_act_vel));
-            telemetry.addData("Shooter right actual speed (rpm)", convert_tps_to_rpm(shooter_right_act_vel));
+            telemetry.addData("Shooter actual speed (rpm)", convert_tps_to_rpm(shooter_act_vel));
             telemetry.update();
             if (gamepad1.backWasPressed()) {
                 break;
@@ -640,9 +631,8 @@ public class ftc_2025_functions extends LinearOpMode {
             close_gate(Gate);
         }
     }
-    public void power_down_shooter(DcMotorEx ShootLeft, DcMotorEx ShootRight) {
-        ShootLeft.setPower(0);
-        ShootRight.setPower(0);
+    public void power_down_shooter(DcMotorEx Shoot) {
+        Shoot.setPower(0);
     }
 
     /**
