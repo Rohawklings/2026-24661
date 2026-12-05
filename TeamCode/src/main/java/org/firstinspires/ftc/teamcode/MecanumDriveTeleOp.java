@@ -9,7 +9,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import com.qualcomm.hardware.limelightvision.LLResult;
+
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
@@ -39,7 +39,7 @@ public class MecanumDriveTeleOp extends OpMode {
     private GoBildaPinpointDriver odo;
     private DcMotor intake;
     private DcMotorEx outtake;
-    private DcMotor transfer;
+    private DcMotorEx gate;
     Limelight3A limelightA;
     Limelight3A limelightB;
     private Follower follower;
@@ -82,7 +82,7 @@ public class MecanumDriveTeleOp extends OpMode {
         depollinator= hardwareMap.get(Servo.class, "depop");
         intake = hardwareMap.get(DcMotor.class, "intake");
         outtake = hardwareMap.get(DcMotorEx.class, "outtake");
-        transfer = hardwareMap.get(DcMotor.class, "transfer");
+        gate = hardwareMap.get(DcMotorEx.class, "transfer");
         odo = hardwareMap.get(GoBildaPinpointDriver.class, "odo");
 
         // setup odometry
@@ -111,13 +111,12 @@ public class MecanumDriveTeleOp extends OpMode {
 
         outtake.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         outtake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-
-        transfer.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        transfer.setTargetPosition(GATE_CLOSED_POS);
-        transfer.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        transfer.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        transfer.setPower(GATE_POWER);
-
+        gate.setDirection(DcMotorSimple.Direction.FORWARD);
+        gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        gate.setTargetPosition(GATE_CLOSED_POS);
+        gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        gate.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        gate.setPower(GATE_POWER);
         telemetry.addLine("Gate must be CLOSED at init.");
         telemetry.addLine("DPAD UP/DOWN = jog gate, DPAD LEFT = set current gate pos as closed");
         telemetry.update();
@@ -188,6 +187,7 @@ public class MecanumDriveTeleOp extends OpMode {
         double vel = Math.abs(outtake.getVelocity());
         if (flywheelOn && vel > peakVelocity) peakVelocity = vel;
         boolean flywheelReady = flywheelOn && isFlywheelAtSpeed(vel);
+        /*
         if(flywheelReady){
             disableIntake=true;
             gateOpen = true;
@@ -198,10 +198,10 @@ public class MecanumDriveTeleOp extends OpMode {
             disableIntake=false;
             shootStartTime=System.currentTimeMillis();
         }
-        if(disableIntake==false&&flywheelReady&&(System.currentTimeMillis()-shootStartTime)>SHOOT_TIME){
+        if(!disableIntake&&flywheelReady&&(System.currentTimeMillis()-shootStartTime)>SHOOT_TIME){
             gateOpen=false;
             gateTarget = GATE_CLOSED_POS;
-        }
+        }*/
         boolean b = gamepad1.b;
         if (b && !lastB) {
             if (gateOpen) {
@@ -221,7 +221,7 @@ public class MecanumDriveTeleOp extends OpMode {
 
         boolean left = gamepad1.dpad_left;
         if (left && !lastLeft) {
-            transfer.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+            gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
             gateOpen = false;
             gateTarget = GATE_CLOSED_POS;
             jogging = false;
@@ -230,17 +230,17 @@ public class MecanumDriveTeleOp extends OpMode {
 
         if (gamepad1.dpad_up || gamepad1.dpad_down) {
             jogging = true;
-            transfer.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-            transfer.setPower(gamepad1.dpad_up ? GATE_JOG_POWER : -GATE_JOG_POWER);
+            gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            gate.setPower(gamepad1.dpad_up ? GATE_JOG_POWER : -GATE_JOG_POWER);
         } else {
             if (jogging) {
                 jogging = false;
                 gateOpen = false;
-                gateTarget = transfer.getCurrentPosition();
+                gateTarget = gate.getCurrentPosition();
             }
-            transfer.setTargetPosition(gateTarget);
-            transfer.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-            transfer.setPower(GATE_POWER);
+            gate.setTargetPosition(gateTarget);
+            gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+            gate.setPower(GATE_POWER);
         }
         if(depollinate){
             depollinator.setPosition(0.5);
@@ -263,9 +263,10 @@ public class MecanumDriveTeleOp extends OpMode {
         telemetry.addData("Gate open", gateOpen);
         telemetry.addData("Depollinator Position", depollinator.getPosition());
         telemetry.addData("Gate pos / target", "%d / %d",
-                transfer.getCurrentPosition(), gateTarget);
+                gate.getCurrentPosition(), gateTarget);
         telemetry.addData("Motor power: ", "LU: %.2f LB: %.2f RU: %.2f RB: %.2f", LUmotor.getPower(), LBmotor.getPower(), RUmotor.getPower(), RBmotor.getPower());
         telemetry.addData("GP VIOLATION", "shit");
+        telemetry.addData("Odo",odo.getPosition());
         telemetry.update();
     }
 
@@ -285,7 +286,7 @@ public class MecanumDriveTeleOp extends OpMode {
         RUmotor.setPower(0);
         intake.setPower(0);
         outtake.setPower(0);
-        transfer.setPower(0);
+        gate.setPower(0);
         depollinator.setPosition(0);
     }
 

@@ -14,10 +14,10 @@ import java.util.OptionalDouble;
 public class Constants {
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
         c.name.set("odo");
-        c.ticksPerUnit.set(OptionalDouble.of(583.6353756561681));
-        c.xPodOffset.set(-1930.1514825295276);
-        c.yPodOffset.set(14007.249015748033);
-        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
+        c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
+        c.xPodOffset.set(1.213227369653897);
+        c.yPodOffset.set(-2.397493527630183);
+        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
         c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
         c.globalDistanceUnit.set(DistanceUnit.INCH);
         c.offsetUnits.set(DistanceUnit.INCH);
