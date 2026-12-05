@@ -13,32 +13,36 @@ import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
-
-
+import com.pedropathing.follower.Follower;
+//import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 @TeleOp(name = "Mecanum TeleOp", group = "TeleOp")
 public class MecanumDriveTeleOp extends OpMode {
 
     static final int GATE_CLOSED_POS = 0;
+    static final boolean RED_ALLIANCE=true;
     static final int GATE_OPEN_POS = 150;
-    static final double GATE_POWER = 0.7;
+    static final double GATE_POWER = 1.0;
     static final double GATE_JOG_POWER = 0.3;
 
     static final double FLYWHEEL_POWER = 1.0;
-    static final double FLYWHEEL_READY_VELOCITY = 0;
+
     static final long FLYWHEEL_MIN_SPINUP_MS = 1000;
     static final long FLYWHEEL_MAX_SPINUP_MS = 1500;
 
     static final double INTAKE_POWER = 1.0;
     static final boolean INTAKE_REVERSED = false;
     static final long DEPOL_SPINUP_TIME=3000;
+    static final long SHOOT_TIME=1000;
 
     private DcMotor LBmotor, LUmotor, RBmotor, RUmotor;
     private GoBildaPinpointDriver odo;
     private DcMotor intake;
     private DcMotorEx outtake;
     private DcMotor transfer;
-    Limelight3A limelight;
+    Limelight3A limelightA;
+    Limelight3A limelightB;
+    private Follower follower;
     private Servo depollinator;
 
     private boolean flywheelOn = false;
@@ -50,19 +54,27 @@ public class MecanumDriveTeleOp extends OpMode {
     private boolean lastA = false, lastB = false, lastLeft = false;
 
     private long flywheelStartTime = 0;
+    private double flywheel_ready_vel = 2000;
     private long depolStart=0;
 
     private double peakVelocity = 0;
     private int intc=0;
+    private double shootStartTime=0;
+    private boolean disableIntake=false;
 
     @Override
     public void init() {
 
         /*
-        limelight = hardwareMap.get(Limelight3A.class, "limelight");
-        limelight.setPollRateHz(100);
-        limelight.start();
-        limelight.pipelineSwitch(1);*/
+        limelightA = hardwareMap.get(Limelight3A.class, "limelightA");
+        limelightA.setPollRateHz(100);
+        limelightA.start();
+        limelightA.pipelineSwitch(RED_ALLIANCE? 8:7);
+        limelightB = hardwareMap.get(Limelight3A.class, "limelightB");
+        limelightB.setPollRateHz(100);
+        limelightB.start();
+        limelightB.pipelineSwitch(RED_ALLIANCE? 8:7);*/
+
         LBmotor = hardwareMap.get(DcMotor.class, "LBmotor");
         LUmotor = hardwareMap.get(DcMotor.class, "LUmotor");
         RBmotor = hardwareMap.get(DcMotor.class, "RBmotor");
@@ -119,18 +131,16 @@ public class MecanumDriveTeleOp extends OpMode {
         double x = gamepad1.left_stick_x * 1.1;
         double rx = gamepad1.right_stick_x;
         /*
-        LLResult result = limelight.getLatestResult();
-        if (result != null && result.isValid()) {
-            //do smth with limelight
+        LLResult resultA = limelightA.getLatestResult();
+        LLResult resultB = limelightB.getLatestResult();
+        if ((resultA != null && resultB.isValid())||(resultB != null && resultB.isValid())) {
+
         } else {
             telemetry.addData("Limelight", "No Targets");
         }*/
 
-        // [Minhua 12/2/2026] This is the canonical PedroPathing driving code:
         /*
-        import com.pedropathing.follower.Follower; // at top of this program
-        private Follower follower;
-        follower = Constants.createFollower(hardwareMap);
+        follower = Constants.create(hardwareMap);
         follower.startTeleOpDrive();
         follower.setTeleOpDrive(
                         -gamepad1.left_stick_y,
@@ -138,8 +148,8 @@ public class MecanumDriveTeleOp extends OpMode {
                         -gamepad1.right_stick_x,
                         false // isRobotCentric = false -> Field centric driving
                 );
-         */
 
+        */
         double denom = Math.max(Math.abs(y) + Math.abs(x) + Math.abs(rx), 1.0);
         LUmotor.setPower((y + x + rx) / denom);
         LBmotor.setPower((y - x + rx) / denom);
@@ -157,7 +167,9 @@ public class MecanumDriveTeleOp extends OpMode {
         }else if(intc%3==2){
             intakePower=-INTAKE_POWER;
         }
-        intake.setPower(intakePower);
+        if(!disableIntake){
+            intake.setPower(intakePower);
+        }
 
         boolean a = gamepad1.a;
         if (a && !lastA) {
@@ -176,7 +188,20 @@ public class MecanumDriveTeleOp extends OpMode {
         double vel = Math.abs(outtake.getVelocity());
         if (flywheelOn && vel > peakVelocity) peakVelocity = vel;
         boolean flywheelReady = flywheelOn && isFlywheelAtSpeed(vel);
-
+        if(flywheelReady){
+            disableIntake=true;
+            gateOpen = true;
+            gateTarget = GATE_OPEN_POS;
+        }
+        double gatePos=transfer.getCurrentPosition();
+        if(gatePos<(GATE_OPEN_POS*1.1)&&gatePos>(GATE_OPEN_POS-(GATE_OPEN_POS*0.1))){
+            disableIntake=false;
+            shootStartTime=System.currentTimeMillis();
+        }
+        if(disableIntake==false&&flywheelReady&&(System.currentTimeMillis()-shootStartTime)>SHOOT_TIME){
+            gateOpen=false;
+            gateTarget = GATE_CLOSED_POS;
+        }
         boolean b = gamepad1.b;
         if (b && !lastB) {
             if (gateOpen) {
@@ -229,8 +254,8 @@ public class MecanumDriveTeleOp extends OpMode {
         }
 
         //range tester
-        if(gamepad1.dpadLeftWasPressed()){depollinator.setPosition(depollinator.getPosition()+0.1);}
-        if(gamepad1.dpadRightWasPressed()){depollinator.setPosition(depollinator.getPosition()-0.1);}
+        if(gamepad1.dpadLeftWasPressed()){flywheel_ready_vel+=10;}
+        if(gamepad1.dpadRightWasPressed()){flywheel_ready_vel-=10;}
         telemetry.addData("Intake power", intakePower);
         telemetry.addData("Intake state", intc);
         telemetry.addData("Flywheel on / ready", "%b / %b", flywheelOn, flywheelReady);
@@ -248,7 +273,7 @@ public class MecanumDriveTeleOp extends OpMode {
         long elapsed = System.currentTimeMillis() - flywheelStartTime;
         if (elapsed >= FLYWHEEL_MAX_SPINUP_MS) return true;
         if (elapsed < FLYWHEEL_MIN_SPINUP_MS) return false;
-        if (FLYWHEEL_READY_VELOCITY > 0) return vel >= FLYWHEEL_READY_VELOCITY;
+        if (flywheel_ready_vel > 0) return vel >= flywheel_ready_vel;
         return peakVelocity > 0 && vel >= 0.95 * peakVelocity;
     }
 
