@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.pedropathing.geometry.BezierLine;
-import com.pedropathing.paths.HeadingInterpolator;
+import com.pedropathing.api.Paths;
+import com.pedropathing.api.PoseFactory;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
@@ -10,18 +10,19 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 import com.pedropathing.follower.Follower;
-import com.pedropathing.geometry.Pose;
-import com.pedropathing.paths.PathChain;
+import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import static com.pedropathing.api.Paths.*;
 
+import com.pedropathing.paths.Path;
 import java.util.Arrays;
 import java.util.List;
 
 
-@TeleOp
+@TeleOp(name = "2025-retrofit", group = "TeleOp")
 public class tele_red extends LinearOpMode {
     ftc_2025_functions ftc_fns = new ftc_2025_functions();
     private ElapsedTime zeroGateTimer = new ElapsedTime();
@@ -32,28 +33,37 @@ public class tele_red extends LinearOpMode {
     boolean intake_toggle = false;
     boolean shoot_toggle = false;
     boolean gate_zeroed = false;
-    private PathChain parkingPath;
 
     // Pedro pathing
     private Follower follower;
+    private  final PoseFactory p = PoseFactory.radians();
     public static Pose startPose;
     private boolean automatedDrive;
+    private long depolStart=0;
+    static final long DEPOL_SPINUP_TIME=3000;
+    private boolean depollinate = false;
+
 
     public Limelight lime;
+    public Path parkingPath() {
+        Pose currentPose = follower.pose();
+        Pose targetPose = new Pose(45.15, 85.64, Math.toRadians(90));
+
+        return Paths.line(currentPose, targetPose)
+                .linear(currentPose.heading(), Math.toRadians(90), 0.8);
+    }
 
     @Override
     public void runOpMode()  {
         // Define Devices
-        DcMotor FrontLeft = hardwareMap.get(DcMotor.class, "FrontLeft");
-        DcMotor FrontRight = hardwareMap.get(DcMotor.class, "FrontRight");
-        DcMotor BackLeft = hardwareMap.get(DcMotor.class, "BackLeft");
-        DcMotor BackRight = hardwareMap.get(DcMotor.class, "BackRight");
-        DcMotorEx ShootLeft = hardwareMap.get(DcMotorEx.class, "ShootLeft");
-        DcMotorEx ShootRight = hardwareMap.get(DcMotorEx.class, "ShootRight");
-        DcMotor Intake = hardwareMap.get(DcMotor.class, "Intake");
-        DcMotor Gate = hardwareMap.get(DcMotor.class, "Gate");
-        Servo HoodLeft = hardwareMap.get(Servo.class, "HoodLeft");
-        Servo HoodRight = hardwareMap.get(Servo.class, "HoodRight");
+        DcMotor FrontLeft = hardwareMap.get(DcMotor.class, "LUmotor");
+        DcMotor FrontRight = hardwareMap.get(DcMotor.class, "RUmotor");
+        DcMotor BackLeft = hardwareMap.get(DcMotor.class, "LBmotor");
+        DcMotor BackRight = hardwareMap.get(DcMotor.class, "RBmotor");
+        DcMotorEx Shoot = hardwareMap.get(DcMotorEx.class, "outtake");
+        DcMotor Intake = hardwareMap.get(DcMotor.class, "intake");
+        DcMotor Gate = hardwareMap.get(DcMotor.class, "transfer");
+        Servo depollinator= hardwareMap.get(Servo.class, "depop");;
 
         VoltageSensor ControlHub_VoltageSensor = hardwareMap.get(VoltageSensor.class, "Control Hub");
 
@@ -70,7 +80,7 @@ public class tele_red extends LinearOpMode {
 
         ftc_fns.set_motor_orientations_PIDF_and_zero_power_behavior(
                 FrontLeft, FrontRight, BackLeft, BackRight,
-                ShootLeft, ShootRight, Intake, Gate, HoodLeft, HoodRight
+                Shoot, Intake, Gate
         );
 
         // Set up telemetry
@@ -80,27 +90,32 @@ public class tele_red extends LinearOpMode {
         double curr_vol = ControlHub_VoltageSensor.getVoltage();
         double power_adj = ftc_fns.adjust_power(curr_vol, telemetry);
 
-        follower = Constants.createFollower(hardwareMap);
-        follower.setStartingPose(
-                startPose == null ? new Pose(120.5, 131.685, Math.toRadians(0)) : startPose);
+        follower = Constants.create(hardwareMap);
+        follower.setPose(
+                startPose == null ? p.of(120.5, 131.685, Math.toRadians(0)) : startPose);
         follower.update();
-
-        parkingPath = follower.pathBuilder() //Lazy Curve Generation
-                .addPath(new Path(new BezierLine(follower::getPose, new Pose(45.15, 85.64))))
-                .setHeadingInterpolation(HeadingInterpolator.linearFromPoint(follower::getHeading, Math.toRadians(90), 0.8))
-                .build();
-        follower.update();
-
         waitForStart();
 
         // Initial gate zeroing (in case auton stopped at a point where gate is down)
         Gate.setPower(ftc_fns.init_gate_lift_pwr * power_adj); // Initial gate lift with low power
         zeroGateTimer.reset();
 
-        follower.startTeleOpDrive();
-
+        follower.manual();
         while (opModeIsActive()) {
             follower.update();
+            if(gamepad1.yWasPressed()){
+                depollinate=!depollinate;
+            }
+            if(depollinate){
+                depollinator.setPosition(0.5);
+                depolStart = System.currentTimeMillis();
+                depollinate=false;
+            }
+
+            if((System.currentTimeMillis()-depolStart)>DEPOL_SPINUP_TIME){
+                depollinator.setPosition(0.0);
+                depolStart=0;
+            }
 
             // Initial gate zeroing (in case auton stopped at a point where gate is down)
             if (!gate_zeroed) {
@@ -112,18 +127,18 @@ public class tele_red extends LinearOpMode {
             }
 
             if (!automatedDrive) {
-                follower.setTeleOpDrive(
+                follower.manual(
                         -gamepad1.left_stick_y,
                         -gamepad1.left_stick_x * 1.2, // Strafe correction
-                        -gamepad1.right_stick_x,
-                        false
+                        -gamepad1.right_stick_x
+
                 );
             }
 
             if (gamepad1.dpad_left) { // rezero heading for field centric driving
-                Pose currentPose = follower.getPose();
+                Pose currentPose = follower.pose();
                 // Set current position to current X/Y but 0 Rotation
-                follower.setPose(new Pose(currentPose.getX(), currentPose.getY(), 0));
+                follower.setPose(new Pose(currentPose.x(), currentPose.y(), 0));
             }
 
             // Intake motion
@@ -152,18 +167,18 @@ public class tele_red extends LinearOpMode {
             // Left toggle to spin up/down shooter
             if (gamepad1.leftBumperWasPressed()) {
                 shoot_toggle = ! shoot_toggle;
-                if (ShootLeft.getVelocity() > ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * 0.8)
-                        | ShootRight.getVelocity() > ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * 0.8)) {
+                if (Shoot.getVelocity() > ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * 0.8)
+                        ) {
                     ftc_fns.set_shooter_speed(
-                            0, false, ShootLeft, ShootRight, telemetry, gamepad1);
+                            0, false, Shoot, telemetry, gamepad1);
                     shoot_toggle = false;
                 }
                 if (shoot_toggle) { // speed up shooter wheel to near shot rpm
                     ftc_fns.set_shooter_speed(
-                            ftc_fns.near_shot_shooter_rpm, true, ShootLeft, ShootRight, telemetry, gamepad1);
+                            ftc_fns.near_shot_shooter_rpm, true, Shoot,telemetry, gamepad1);
                 } else { // stop shooter wheel
                     ftc_fns.set_shooter_speed(
-                            0, false, ShootLeft, ShootRight, telemetry, gamepad1);
+                            0, false, Shoot, telemetry, gamepad1);
                 }
             }
             // Right toggle to spin up/down intake
@@ -183,23 +198,7 @@ public class tele_red extends LinearOpMode {
                 }
             }
 
-            // y to set shooter to near shot speed (to be used when manually shooting)
-            if (gamepad1.yWasPressed()) {
-                ftc_fns.near_shot_hood_servo_pos += 0.01;
-                ftc_fns.far_shot_hood_servo_pos += 0.01;
-                telemetry.addData("near Shot hood angle", ftc_fns.near_shot_hood_servo_pos);
-                telemetry.addData("far Shot hood angle", ftc_fns.far_shot_hood_servo_pos);
-                telemetry.update();
-            }
 
-            // b to set shooter to far sh ot speed (to be used when manually shooting)
-            if (gamepad1.bWasPressed()) {
-                ftc_fns.near_shot_hood_servo_pos -= 0.01;
-                ftc_fns.far_shot_hood_servo_pos -= 0.01;
-                telemetry.addData("near Shot hood angle", ftc_fns.near_shot_hood_servo_pos);
-                telemetry.addData("far Shot hood angle", ftc_fns.far_shot_hood_servo_pos);
-                telemetry.update();
-            }
 
             // Manually zero gate
             if (gamepad1.xWasPressed()) {
@@ -233,10 +232,8 @@ public class tele_red extends LinearOpMode {
             // Shooting
             if (gamepad1.aWasPressed() ) {
                 Intake.setPower(0);
-                int near_shot = ftc_fns.is_near_2(lime, telemetry);
-                if (near_shot == -1) {
-                    telemetry.addLine("Cannot tell if near or far shot. Abort...!");
-                } else {
+                int near_shot = 1;
+
                     telemetry.addData("Near Shot 1:", near_shot);
 
                     if (Gate.getCurrentPosition() < ftc_fns.gate_down_position - 100) {
@@ -245,9 +242,6 @@ public class tele_red extends LinearOpMode {
                         ftc_fns.close_gate(Gate);
                     }
 
-                    if (near_shot == 1) {
-                        HoodLeft.setPosition(ftc_fns.near_shot_hood_servo_pos);
-                        HoodRight.setPosition(ftc_fns.near_shot_hood_servo_pos);
                         ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
                                 false, true, FrontLeft, FrontRight, BackLeft, BackRight,
                                 lime, telemetry, gamepad1);
@@ -258,47 +252,17 @@ public class tele_red extends LinearOpMode {
                             telemetry.addData("Near shot aim succeeded - distance", dist);
                             ftc_fns.set_shooter_speed(
                                     ftc_fns.near_shot_shooter_rpm * 0.7 * dist / (Math.sqrt(dist - 0.5)),
-                                    true, ShootLeft, ShootRight, telemetry, gamepad1);
+                                    true, Shoot, telemetry, gamepad1);
                             ftc_fns.make_near_shot(power_adj, true, true, Intake, Gate);
                             // Slow down shooter but not to 0
-                            ShootLeft.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0, 0, ftc_fns.pidf_f/4);
-                            ShootRight.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0,  0, ftc_fns.pidf_f/4);
-                            ShootLeft.setPower(0.4);
-                            ShootRight.setPower(0.4);
-                            ShootLeft.setVelocityPIDFCoefficients(ftc_fns.pidf_p, 0, 0, ftc_fns.pidf_f);
-                            ShootRight.setVelocityPIDFCoefficients(ftc_fns.pidf_p, 0, 0, ftc_fns.pidf_f);
-                            HoodLeft.setPosition(ftc_fns.near_shot_hood_servo_pos);
-                            HoodRight.setPosition(ftc_fns.near_shot_hood_servo_pos);
-//                            ftc_fns.power_down_shooter(ShootLeft, ShootRight);
+                            Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0, 0, ftc_fns.pidf_f/4);
+                            Shoot.setPower(0.4);
+                            Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p, 0, 0, ftc_fns.pidf_f);
+//                            ftc_fns.power_down_shooter(Shoot);
                         }
-                    } else if (near_shot == 0) { // far shot
-                        HoodLeft.setPosition(ftc_fns.far_shot_hood_servo_pos);
-                        HoodRight.setPosition(ftc_fns.far_shot_hood_servo_pos);
-                        ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
-                                false, true, FrontLeft, FrontRight, BackLeft, BackRight,
-                                lime, telemetry, gamepad1);
-                        boolean aimed = result_pair.isSuccess();
-                        if (aimed) {
-                            double dist = ftc_fns.get_dist_safe(lime, false);
-                            telemetry.addData("Far shot aim succeeded - distance", dist);
-                            ftc_fns.set_shooter_speed(
-//                                    ftc_fns.far_shot_shooter_rpm * Math.sqrt(dist/2.9),
-                                    ftc_fns.far_shot_shooter_rpm * 0.65 * dist / Math.sqrt(dist - 1),
-                                    true, ShootLeft, ShootRight, telemetry, gamepad1);
-                            ftc_fns.make_far_shot(power_adj, true, true, Intake, Gate);
-                            // Slow down shooter but not to 0
-                            ShootLeft.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0, 0, ftc_fns.pidf_f/4);
-                            ShootRight.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0,  0, ftc_fns.pidf_f/4);
-                            ShootLeft.setPower(0.4);
-                            ShootRight.setPower(0.4);
-                            ShootLeft.setVelocityPIDFCoefficients(ftc_fns.pidf_p, 0, 0, ftc_fns.pidf_f);
-                            ShootRight.setVelocityPIDFCoefficients(ftc_fns.pidf_p, 0, 0, ftc_fns.pidf_f);
-//                            ftc_fns.power_down_shooter(ShootLeft, ShootRight);
-                        } else {
-                            telemetry.addLine("Aiming Failed!");
-                        }
-                    }
-                }
+
+
+
                 // Uncomment next line to see above telemetry data. Comment out by default
                 // to allow message from auto_aim() to remain on telemetry.
 //                telemetry.update();
@@ -306,13 +270,13 @@ public class tele_red extends LinearOpMode {
 
             // Automated PathFollowing
             if (gamepad1.dpadRightWasPressed()) {
-                follower.followPath(parkingPath, 1, true);
+                follower.follow(parkingPath());
                 automatedDrive = true;
             }
 
             // Stop automated following if the follower is done, or if X is pressed
             if (automatedDrive && (gamepad1.backWasPressed() || !follower.isBusy())) {
-                follower.startTeleopDrive();
+                follower.manual();
                 automatedDrive = false;
             }
 

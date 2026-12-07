@@ -22,16 +22,10 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Initialization
     public double init_gate_lift_pwr = -0.2;
-    public int gate_down_position  = 520;
+    public int gate_down_position  = 150;
 
-    // Shooting
-    public double near_shot_hood_servo_pos = 0.77;
-    public double near_shot_hood_servo_pos_for_auto = near_shot_hood_servo_pos;
-    public double far_shot_hood_servo_pos = 0.71;
     public double near_shot_shooter_rpm = 2500;
-    public double near_shot_shooter_rpm_for_auto = near_shot_shooter_rpm;
     public double far_shot_shooter_rpm = 2400;
-    public double far_shot_shooter_rpm_for_auto = far_shot_shooter_rpm + 720;
     public double shoot_trigger_intake_pwr = 1;
 
     // Movement
@@ -63,8 +57,8 @@ public class ftc_2025_functions extends LinearOpMode {
 
     public void set_motor_orientations_PIDF_and_zero_power_behavior(
             DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight,
-            DcMotorEx Shoot, DcMotor Intake, DcMotor Gate,
-            Servo HoodLeft, Servo HoodRight //, HardwareMap hardwareMap
+            DcMotorEx Shoot, DcMotor Intake, DcMotor Gate
+             //, HardwareMap hardwareMap
     ) {
         // Orient motors
         FrontLeft.setDirection(DcMotor.Direction.REVERSE);
@@ -76,8 +70,6 @@ public class ftc_2025_functions extends LinearOpMode {
 
         Intake.setDirection(DcMotor.Direction.FORWARD);
         Gate.setDirection(DcMotor.Direction.FORWARD);
-        HoodLeft.setDirection(Servo.Direction.FORWARD);
-        HoodRight.setDirection(Servo.Direction.REVERSE);
 
         // Set motor zero power behavior
         FrontLeft.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
@@ -256,39 +248,7 @@ public class ftc_2025_functions extends LinearOpMode {
         }
     }
 
-    public boolean is_near(Limelight limelight, Telemetry telemetry) {
-        List<Double> bot_pos = get_lime_reading(limelight, telemetry,false);
-        if (bot_pos.isEmpty()) {
-            telemetry.addData("Near / Far check", "FAILED!");
-            telemetry.update();
-            return true; // return true because it doesn't matter as the bot can't aim anyway
-        } else {
-            telemetry.addData("Target Area %", bot_pos.get(2));
-            telemetry.update();
-            return bot_pos.get(2) > 0.6;
-        }
-    }
 
-    /**
-     * New Implementation of near/far check with Limelight.java class.
-     * <p>
-     * Returns
-     *     -1 if cannot see tag
-     *     1 if bot is in near zone (tag area > 0.8)
-     *     0 if bot is in far zone (tag area <= 0.8)
-     *
-     * @param limelight Limelight object
-     */
-    public int is_near_1(Limelight limelight) {
-        double area = limelight.getaFromTag();
-        if (area < 0.01) {
-            return -1;
-        } else if (area > 0.6) {
-            return 1;
-        } else {
-            return 0;
-        }
-    }
 
     public int is_near_2(Limelight limelight, Telemetry telemetry) {
         List<Double> bot_pos = get_lime_reading(limelight, telemetry,false);
@@ -305,16 +265,6 @@ public class ftc_2025_functions extends LinearOpMode {
         }
     }
 
-    public int is_near_3(Limelight limelight, Telemetry telemetry) {
-        double dist = limelight.getDistance();
-        if (dist == 0) {
-            return -1; // bad read
-        } else if (dist < 2) {
-            return 1; // near shot
-        } else {
-            return 0; // far shot
-        }
-    }
 
     public static class AimResultPair {
         private final boolean success;
@@ -350,7 +300,7 @@ public class ftc_2025_functions extends LinearOpMode {
         int max_x_y_tries = 350;
 
         // Check if the shot is near or far4
-        int near_shot = is_near_2(limelight, telemetry);
+        int near_shot = 1;
         // Set targets and power/time needed for incremental adjustment
         double target_x = 0;
         double x_tol = 3.5; // This value has to be above 3 because post aim inertia drift is ~1-2 degrees
@@ -362,21 +312,6 @@ public class ftc_2025_functions extends LinearOpMode {
         double y_power = 0.2;
         long y_drive_time = 10;
 
-        if (near_shot == 0) { // far shooting
-            if (is_blue) {
-                target_x = -2;
-            } else {
-                target_x = 2;
-            }
-            x_tol = 2; // This value has to be above 3 because post aim inertia drift is ~1-2 degrees
-            x_power = 0.2;
-            x_drive_time = 1;
-
-            target_y = 7.9;
-            y_tol = 0.1;
-            y_power = 0.2;
-            y_drive_time = 10;
-        }
 
         boolean aimed = false;
         double final_x = -99, final_y = -99;
@@ -616,21 +551,7 @@ public class ftc_2025_functions extends LinearOpMode {
             close_gate(Gate);
         }
     }
-    public void make_far_shot(double power_adj, boolean open_gate_before, boolean close_gate_after, DcMotor Intake, DcMotor Gate) {
-        if (open_gate_before) {
-            lift_gate(true, Gate, Intake);
-        }
 
-        Intake.setPower(shoot_trigger_intake_pwr * power_adj);
-        sleep(700);
-        Intake.setPower(0);
-
-        // close gate
-        if (close_gate_after) {
-            sleep(60); // sleep to be safe no ball is being pushed by intake
-            close_gate(Gate);
-        }
-    }
     public void power_down_shooter(DcMotorEx Shoot) {
         Shoot.setPower(0);
     }
