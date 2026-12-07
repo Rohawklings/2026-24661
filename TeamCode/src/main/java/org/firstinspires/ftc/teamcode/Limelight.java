@@ -18,7 +18,7 @@ public class Limelight {
         limelight.pipelineSwitch(pipeLine);
         limelight.setPollRateHz(50);
         limelight.start();
-
+        limelight.pipelineSwitch(1);
         update();
     }
 

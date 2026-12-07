@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 
@@ -64,9 +65,7 @@ public class tele_red extends LinearOpMode {
         DcMotor Intake = hardwareMap.get(DcMotor.class, "intake");
         DcMotor Gate = hardwareMap.get(DcMotor.class, "transfer");
         Servo depollinator= hardwareMap.get(Servo.class, "depop");;
-
         VoltageSensor ControlHub_VoltageSensor = hardwareMap.get(VoltageSensor.class, "Control Hub");
-
         lime = new Limelight( hardwareMap, 6) ;
 
         List<DcMotor> allMotors = Arrays.asList(
@@ -97,11 +96,15 @@ public class tele_red extends LinearOpMode {
         waitForStart();
 
         // Initial gate zeroing (in case auton stopped at a point where gate is down)
-        Gate.setPower(ftc_fns.init_gate_lift_pwr * power_adj); // Initial gate lift with low power
-        zeroGateTimer.reset();
-
+        //Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        //Gate.setPower(ftc_fns.init_gate_lift_pwr * power_adj);
+        //zeroGateTimer.reset();
         follower.manual();
         while (opModeIsActive()) {
+            telemetry.addData("Gate", "pos %d / tgt %d / pwr %.2f / %s / %s",
+                    Gate.getCurrentPosition(), Gate.getTargetPosition(), Gate.getPower(),
+                    Gate.getMode(), Gate.getDirection());
+            telemetry.update();
             follower.update();
             if(gamepad1.yWasPressed()){
                 depollinate=!depollinate;
@@ -121,7 +124,7 @@ public class tele_red extends LinearOpMode {
             if (!gate_zeroed) {
                 if (zeroGateTimer.milliseconds() >= 1500) {
                     ftc_fns.zero_gate(Gate);
-                    ftc_fns.close_gate(Gate);
+
                     gate_zeroed = true;
                 }
             }
@@ -188,7 +191,7 @@ public class tele_red extends LinearOpMode {
                     intake_toggle = true;
                 }
                 if (intake_toggle) {
-                    if (Gate.getCurrentPosition() < ftc_fns.gate_down_position - 100) {
+                    if (Gate.getCurrentPosition() > 100) {
                         // pass
                     } else {
                         Intake.setPower(ftc_fns.ball_pickup_intake_pwr * power_adj);
@@ -236,7 +239,7 @@ public class tele_red extends LinearOpMode {
 
                     telemetry.addData("Near Shot 1:", near_shot);
 
-                    if (Gate.getCurrentPosition() < ftc_fns.gate_down_position - 100) {
+                    if (Gate.getCurrentPosition()>100) {
                         // close gate if not already, to prevent balls from accidentally being
                         // shot out when shooter is spinning up/down
                         ftc_fns.close_gate(Gate);

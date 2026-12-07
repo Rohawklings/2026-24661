@@ -22,7 +22,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Initialization
     public double init_gate_lift_pwr = -0.2;
-    public int gate_down_position  = 150;
+    public int gate_up_position  = 260;
 
     public double near_shot_shooter_rpm = 2500;
     public double far_shot_shooter_rpm = 2400;
@@ -95,21 +95,23 @@ public class ftc_2025_functions extends LinearOpMode {
 //        Intake.setPower(0);
 
         // Lift gate
-        Gate.setTargetPosition(0);
+        Gate.setTargetPosition(gate_up_position);
 
         if (wait_till_completion) {
-            while (Gate.getCurrentPosition() > 175) {
+            while ((Gate.getCurrentPosition() > (gate_up_position*1.1))||(Gate.getCurrentPosition()<(gate_up_position-(gate_up_position*0.1)))) {
                 sleep(10);
             }
         }
     }
     public void close_gate(DcMotor Gate) {
-        Gate.setTargetPosition(gate_down_position);
+        Gate.setTargetPosition(0);
+        Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        Gate.setPower(1);
     }
     public void zero_gate(DcMotor Gate) {
         // backspin motor by a tiny bit to release pressure
-        Gate.setPower(0.1);
-        sleep(50);
+        //Gate.setPower(0.1);
+        //sleep(50);
         Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         Gate.setPower(1);
         Gate.setTargetPosition(0);
