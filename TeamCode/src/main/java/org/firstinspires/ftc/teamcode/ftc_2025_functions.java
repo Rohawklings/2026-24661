@@ -5,11 +5,7 @@ import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Gamepad;
-import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.hardware.Servo;
-import com.qualcomm.robotcore.hardware.VoltageSensor;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 
 import java.util.ArrayList;
@@ -33,10 +29,22 @@ public class ftc_2025_functions extends LinearOpMode {
     public double ball_pickup_intake_pwr = 0.75;
     public long auton_time_to_leave_near_shot_area = 650;
 
+    // Anti-hang limits
+    public double shooter_rpm_tolerance = 0.03;     // within 3% of target counts as "at speed"
+    public long shooter_wait_timeout_ms = 2500;     // give up waiting for flywheel after this
+    public long gate_move_timeout_ms = 1500;        // give up waiting for gate after this
+    public long lime_read_timeout_ms = 300;         // give up on a limelight reading after this
+    public long max_aim_ms = 6000;                  // total time cap for one auto_aim call
+    public double gate_move_power = 0.7;            // gate never runs faster than this
+
+    // True when abort was requested (Start+Back) or the OpMode thread was interrupted (Stop)
+    private boolean shouldStop() {
+        return tele_red.abort || Thread.currentThread().isInterrupted();
+    }
+
     // --------------- Functions --------------
     // Systems functions
     public double adjust_power(double curr_vol, Telemetry telemetry) {
-        // double power_adj = 1.04; // > 13v : 1.08 | 12.5-13v : 1.04 | 12.25-12.5v : 1.02 | 12-12.25 : 1.0 | 11.8: 0.98 (<12v CHANGE BATTERY)
         double power_adj;
         if (curr_vol >= 13) {
             power_adj = 0.9;
@@ -58,7 +66,6 @@ public class ftc_2025_functions extends LinearOpMode {
     public void set_motor_orientations_PIDF_and_zero_power_behavior(
             DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight,
             DcMotorEx Shoot, DcMotor Intake, DcMotor Gate
-             //, HardwareMap hardwareMap
     ) {
         // Orient motors
         FrontLeft.setDirection(DcMotor.Direction.REVERSE);
@@ -84,38 +91,39 @@ public class ftc_2025_functions extends LinearOpMode {
         Shoot.setVelocityPIDFCoefficients(pidf_p, 0, 0, pidf_f);
     }
 
-    // gate function
+    // gate function (position-controlled only: gate moves between 0 = closed and
+    // gate_up_position = open, it never free-spins)
     public void lift_gate(boolean wait_till_completion, DcMotor Gate, DcMotor Intake) {
-        // stop intake in case it is still forward spinning.
-//        Intake.setPower(0);
-//        sleep(25);
-//        // unroll the intake to release pressure on gate
-//        Intake.setPower(-0.2);
-//        sleep(75);
-//        Intake.setPower(0);
-
-        // Lift gate
         Gate.setTargetPosition(gate_up_position);
+        Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        Gate.setPower(gate_move_power);
 
         if (wait_till_completion) {
-            while ((Gate.getCurrentPosition() > (gate_up_position*1.1))||(Gate.getCurrentPosition()<(gate_up_position-(gate_up_position*0.1)))) {
+            long start = System.currentTimeMillis();
+            while (gate_not_at_up_position(Gate)
+                    && (System.currentTimeMillis() - start) < gate_move_timeout_ms
+                    && !shouldStop()) {
                 sleep(10);
             }
         }
     }
+    private boolean gate_not_at_up_position(DcMotor Gate) {
+        int pos = Gate.getCurrentPosition();
+        return pos > (gate_up_position * 1.1) || pos < (gate_up_position - (gate_up_position * 0.1));
+    }
+    public boolean gate_at_open(DcMotor Gate) {
+        return !gate_not_at_up_position(Gate);
+    }
     public void close_gate(DcMotor Gate) {
         Gate.setTargetPosition(0);
         Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        Gate.setPower(1);
+        Gate.setPower(gate_move_power);
     }
     public void zero_gate(DcMotor Gate) {
-        // backspin motor by a tiny bit to release pressure
-        //Gate.setPower(0.1);
-        //sleep(50);
         Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        Gate.setPower(1);
         Gate.setTargetPosition(0);
         Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        Gate.setPower(gate_move_power);
     }
 
     // Movement Functions
@@ -172,58 +180,41 @@ public class ftc_2025_functions extends LinearOpMode {
     public List<Double> get_lime_reading(Limelight limelight, Telemetry telemetry,
                                          boolean bypass_sanity_check) {
         /*
-        Keep reading lime and take the average of last 5 valid values.
-        If it cannot find 5 values after 25 attempts (FPS = 65), abort.
-            In that case, compute the average of available readings.
-        If any of the readings is more than 10% deviated from the average, re-sample
+        Keep reading lime and take the average of up to 5 valid values.
+        Gives up after lime_read_timeout_ms (was a 3,000,000-iteration spin loop) or on abort/Stop.
+        In that case, computes the average of whatever readings were available.
         */
-        int max_tries = 3_000_000;
         int n_readings_needed = 5;
         List<Double> txs = new ArrayList<>();
         List<Double> tys = new ArrayList<>();
         List<Double> tas = new ArrayList<>();
-//        List<Pose> poses = new ArrayList<>();
         List<Double> final_values = new ArrayList<>();
 
-        int total_read_counter = 0;
-        while (txs.size() < n_readings_needed) {
-            total_read_counter++;
-            if (total_read_counter > max_tries) {
-                break;
-            }
-
+        long deadline = System.currentTimeMillis() + lime_read_timeout_ms;
+        while (txs.size() < n_readings_needed
+                && System.currentTimeMillis() < deadline
+                && !shouldStop()) {
             LLResult lime_result = limelight.getLatestResult();
-            if (lime_result.isValid()) {
+            if (lime_result != null && lime_result.isValid()) {
                 txs.add(lime_result.getTx());
                 tys.add(lime_result.getTy());
                 tas.add(lime_result.getTa());
-//                Pose pose = new Pose(
-//                        lime_result.getBotpose_MT2().getPosition().x,
-//                        lime_result.getBotpose_MT2().getPosition().y,
-//                        lime_result.getBotpose_MT2().getOrientation().getYaw(AngleUnit.DEGREES));
-//                poses.add(pose);
-                // Pose3D pose =  lime_result.getBotpose(); // [ X, Y, Z, roll, pitch, yaw, latency ]
             }
         }
-        // Display read counter - this refreshes way too fast and overwrites other messages
-//        telemetry.addData("Total Limelight Readings", total_read_counter);
-//        telemetry.update();
+
         if (!txs.isEmpty()) { // Has some readings, take average
             final_values.add(average(txs));
             final_values.add(average(tys));
             final_values.add(average(tas));
             telemetry.addData("Limelight X values:", txs);
-//            final_values.add(poses.get(poses.size()-1));
-        } else {
-            // final_values will all be an empty lists
         }
 
-        if (! bypass_sanity_check) {
+        if (!bypass_sanity_check && !shouldStop()) {
             boolean lime_reading_valid = check_lime_reading_is_valid(
                     final_values, txs, tys, tas, telemetry);
             if (!lime_reading_valid) {
                 // Reading is not valid, attempt one more time but bypass sanity check
-                final_values = get_lime_reading(limelight, telemetry,true);
+                final_values = get_lime_reading(limelight, telemetry, true);
             }
         }
         return final_values;
@@ -250,10 +241,8 @@ public class ftc_2025_functions extends LinearOpMode {
         }
     }
 
-
-
     public int is_near_2(Limelight limelight, Telemetry telemetry) {
-        List<Double> bot_pos = get_lime_reading(limelight, telemetry,false);
+        List<Double> bot_pos = get_lime_reading(limelight, telemetry, false);
         if (bot_pos.isEmpty()) {
             telemetry.addData("Near / Far check", "FAILED!");
             return -1; // return true because it doesn't matter as the bot can't aim anyway
@@ -285,15 +274,22 @@ public class ftc_2025_functions extends LinearOpMode {
             return time_elapsed;
         }
     }
+
+    // True if aim should give up: abort/Stop, or the whole aim has run too long
+    private boolean aim_should_quit(long aim_start_ms) {
+        return shouldStop() || (System.currentTimeMillis() - aim_start_ms) > max_aim_ms;
+    }
+
     public AimResultPair auto_aim (
             Boolean is_blue, Boolean skip_y, DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight,
             Limelight limelight, Telemetry telemetry, Gamepad gamepad1) {
         // break before aim
-        stop_drive(FrontLeft, FrontRight, BackLeft, BackRight,0);
+        stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, 0);
         sleep(10); // This proves to be necessary for aim to work
 
+        long aim_start = System.currentTimeMillis();
+
         telemetry.addLine("Auto_aim started");
-//        Instant start = Instant.now();
         double auto_aim_x_speed_booster = 1;
         double auto_aim_max_x_speed_booster = 1;
         double auto_aim_y_speed_booster = 1;
@@ -301,7 +297,7 @@ public class ftc_2025_functions extends LinearOpMode {
         int max_aim_steps = 40;
         int max_x_y_tries = 350;
 
-        // Check if the shot is near or far4
+        // Check if the shot is near or far
         int near_shot = 1;
         // Set targets and power/time needed for incremental adjustment
         double target_x = 0;
@@ -328,9 +324,14 @@ public class ftc_2025_functions extends LinearOpMode {
         } else {
             telemetry.addLine("Entering Aiming");
             aimloop: while (!aimed) {
+                if (aim_should_quit(aim_start)) {
+                    fail_reason = 10;
+                    telemetry.addData("Aim timed out / aborted", fail_reason);
+                    break;
+                }
                 telemetry.addData("Aiming step", aim_steps_taken);
 
-                limeReading = get_lime_reading(limelight, telemetry,false);
+                limeReading = get_lime_reading(limelight, telemetry, false);
                 if (limeReading.isEmpty()) {
                     fail_reason = 2;
                     telemetry.addData("Failed to read initial X", fail_reason);
@@ -364,6 +365,10 @@ public class ftc_2025_functions extends LinearOpMode {
                     if (x_tries > max_x_y_tries) {
                         fail_reason = 4;
                         telemetry.addData("Reached max X tries", fail_reason);
+                        break aimloop;
+                    }
+                    if (aim_should_quit(aim_start)) {
+                        fail_reason = 10;
                         break aimloop;
                     }
                     if (gamepad1.backWasPressed()) {
@@ -400,10 +405,9 @@ public class ftc_2025_functions extends LinearOpMode {
                                     y_power * power_boost);
 
                             sleep((long) (y_drive_time/power_boost));
-
                         }
 
-                        limeReading = get_lime_reading(limelight, telemetry,false);
+                        limeReading = get_lime_reading(limelight, telemetry, false);
                         if (limeReading.isEmpty()) {
                             fail_reason = 6;
                             telemetry.addData("Failed to read Y while moving", fail_reason);
@@ -417,6 +421,10 @@ public class ftc_2025_functions extends LinearOpMode {
                             telemetry.addData("Reached max Y tries", fail_reason);
                             break aimloop;
                         }
+                        if (aim_should_quit(aim_start)) {
+                            fail_reason = 10;
+                            break aimloop;
+                        }
                         if (gamepad1.backWasPressed()) {
                             break aimloop;
                         }
@@ -426,7 +434,7 @@ public class ftc_2025_functions extends LinearOpMode {
                 }
 
                 // check if aimed
-                limeReading = get_lime_reading(limelight, telemetry,false);
+                limeReading = get_lime_reading(limelight, telemetry, false);
                 if (limeReading.isEmpty()) {
                     fail_reason = 8;
                     telemetry.addData("Cannot read April Tag in final check", fail_reason);
@@ -455,14 +463,6 @@ public class ftc_2025_functions extends LinearOpMode {
             stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, 0);
         }
 
-        // Sanity check
-//        limeReading = get_lime_reading(limelight, telemetry,false);
-//        double actual_x = -99, actual_y = -99;
-//        if (!limeReading.isEmpty()) {
-//            actual_x = limeReading.get(0);
-//            actual_y = limeReading.get(1);
-//        }
-
         if (!aimed) {
             telemetry.addData("Auto Aim [FINAL CHECK]", "Failed... ");
             telemetry.addData("Fail Reason", fail_reason);
@@ -475,20 +475,14 @@ public class ftc_2025_functions extends LinearOpMode {
         telemetry.addData("Target X", target_x);
         telemetry.addData("X Tolerance", x_tol);
         telemetry.addData("Final X", final_x);
-//        telemetry.addData("Actual X", actual_x);
 
         telemetry.addData("Target Y", target_y);
         telemetry.addData("Y Tolerance", y_tol);
         telemetry.addData("Final Y", final_y);
-//        telemetry.addData("Actual Y", actual_y);
 
         telemetry.update();
 
-        // The following Java timer call require API v26. We're at v24, hence not possible
-//        Instant end = Instant.now();
-//        Duration duration = Duration.between(start, end);
-//        long time_elapsed = duration.toMillis();
-        long time_elapsed = 300; // fake time
+        long time_elapsed = System.currentTimeMillis() - aim_start;
         return new AimResultPair(aimed, time_elapsed);
     }
 
@@ -511,7 +505,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Shoot functions
     public void set_shooter_speed(
-            double rpm, boolean wait_till_reach_tgt_rpm, DcMotorEx Shoot,         Telemetry telemetry, Gamepad gamepad1) {
+            double rpm, boolean wait_till_reach_tgt_rpm, DcMotorEx Shoot, Telemetry telemetry, Gamepad gamepad1) {
         double tps = convert_rpm_to_tps(rpm);
         Shoot.setVelocity(tps);
 
@@ -523,11 +517,15 @@ public class ftc_2025_functions extends LinearOpMode {
             double rpm, DcMotorEx Shoot, Telemetry telemetry,
             Gamepad gamepad1) {
         double tps = convert_rpm_to_tps(rpm);
+        if (tps <= 0) return;   // nothing to wait for (also avoids divide by zero)
+
+        long start = System.currentTimeMillis();
         double shooter_act_vel = Shoot.getVelocity();
-//        while (Math.abs(shooter_left_act_vel / tps - 1) > 0.01
-//                && Math.abs(shooter_right_act_vel / tps - 1) > 0.01) {
-        while (Math.abs((shooter_act_vel ) / ( tps) - 1) > 0.01) {
-            sleep(50);
+        // Was a 1% window with no timeout. Now 3% (tunable) with a hard time cap.
+        while (Math.abs(shooter_act_vel / tps - 1) > shooter_rpm_tolerance
+                && (System.currentTimeMillis() - start) < shooter_wait_timeout_ms
+                && !shouldStop()) {
+            sleep(20);
             shooter_act_vel = Shoot.getVelocity();
             telemetry.addData("Shooter want speed (rpm)", rpm);
             telemetry.addData("Shooter actual speed (rpm)", convert_tps_to_rpm(shooter_act_vel));
@@ -541,6 +539,10 @@ public class ftc_2025_functions extends LinearOpMode {
                                DcMotor Intake, DcMotor Gate) {
         if (open_gate_before) {
             lift_gate(true, Gate, Intake);
+        }
+        if (shouldStop()) {
+            Intake.setPower(0);
+            return;
         }
         // shoot
         Intake.setPower(shoot_trigger_intake_pwr * power_adj);
