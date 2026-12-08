@@ -18,7 +18,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Initialization
     public double init_gate_lift_pwr = -0.2;
-    public int gate_up_position  = 260;
+    public int gate_up_position  = 150;
 
     public double near_shot_shooter_rpm = 2500;
     public double far_shot_shooter_rpm = 2400;
@@ -26,6 +26,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Movement
     public double wheel_pwr = 1;
+    // eden is the goat
     public double ball_pickup_intake_pwr = 0.75;
     public long auton_time_to_leave_near_shot_area = 650;
 

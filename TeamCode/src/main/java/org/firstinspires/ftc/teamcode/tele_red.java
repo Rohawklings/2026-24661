@@ -21,6 +21,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 
 @TeleOp(name = "2025-retrofit", group = "TeleOp")
@@ -73,6 +74,7 @@ public class tele_red extends LinearOpMode {
     private int aimAttempts = 0, aimSuccesses = 0, shotCount = 0;
     private boolean lastAimSuccess = false;
     private double lastShotDist = 0, lastShotRpm = 0;
+    private int pipeline=1;
 
     private void mark(String action) {
         lastAction = action;
@@ -102,7 +104,8 @@ public class tele_red extends LinearOpMode {
         DcMotor Gate = hardwareMap.get(DcMotor.class, "transfer");
         Servo depollinator= hardwareMap.get(Servo.class, "depop");
         VoltageSensor ControlHub_VoltageSensor = hardwareMap.get(VoltageSensor.class, "Control Hub");
-        lime = new Limelight( hardwareMap, 6) ;
+       //1 is red_close, 2 is blue_close, 3 is red_far 4 is blue_far
+        lime = new Limelight( hardwareMap, pipeline) ;
 
         DcMotorEx gateEx = (DcMotorEx) Gate;
         DcMotorEx intakeEx = (DcMotorEx) Intake;
@@ -173,7 +176,10 @@ public class tele_red extends LinearOpMode {
                 mark("ABORT: soft reset");
                 continue;
             }
-
+            if(gamepad1.bWasPressed()){
+                pipeline=(pipeline+1)%5;
+                if(pipeline==0)pipeline=1;
+            }
             loopMs = loopTimer.milliseconds();
             loopTimer.reset();
             if (loopCount++ > 5) maxLoopMs = Math.max(maxLoopMs, loopMs);
@@ -250,6 +256,13 @@ public class tele_red extends LinearOpMode {
 
                 telemetry.addLine("=== LIMELIGHT ===");
                 LLResult llr = lime.getLatestResult();
+                telemetry.addData("Pipeline", Map.of(
+                        1, "red_near",
+                        2, "blue_near",
+                        3,"red_far",
+                        4,"blue_far"
+                ).get(pipeline));
+                telemetry.addData("Pipeline #:",pipeline);
                 if (llr == null) {
                     telemetry.addData("Result", "null");
                 } else {

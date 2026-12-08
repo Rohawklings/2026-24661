@@ -69,4 +69,7 @@ public class Limelight {
         update();
         return aFromTag;
     }
+    public void switchPipeline(int pipeline){
+        limelight.pipelineSwitch(pipeline);
+    }
 }
