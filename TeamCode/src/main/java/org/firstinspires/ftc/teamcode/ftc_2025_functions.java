@@ -27,7 +27,7 @@ public class ftc_2025_functions extends LinearOpMode {
     // Movement
     public double wheel_pwr = 1;
     // eden is the goat
-    public double ball_pickup_intake_pwr = 0.75;
+    public double ball_pickup_intake_pwr = 1;
     public long auton_time_to_leave_near_shot_area = 650;
 
     // Anti-hang limits
