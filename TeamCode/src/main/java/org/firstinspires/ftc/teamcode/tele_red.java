@@ -27,12 +27,11 @@ import java.util.Map;
 @TeleOp(name = "2025-retrofit", group = "TeleOp")
 public class tele_red extends LinearOpMode {
     ftc_2025_functions ftc_fns = new ftc_2025_functions();
-    private ElapsedTime zeroGateTimer = new ElapsedTime();
 
     public static volatile boolean abort = false;
     private volatile boolean abortRequested = false;
 
-    static final double SHOOTER_SCALE = 0.85;
+    static final double SHOOTER_SCALE = 0.95;
 
     static final double INTAKE_IDLE_POWER = 0.0;
 
@@ -42,12 +41,9 @@ public class tele_red extends LinearOpMode {
     boolean gate_zeroed = false;
     private boolean intakeHeldPrev = false;
 
-    private int shootState = 0;
-    private boolean shootTriggerPrev = false;
-    private ElapsedTime shootTimer = new ElapsedTime();
-    static final double GATE_OPEN_TIMEOUT_MS = 700;
-    static final double SHOOT_FEED_MS = 600;
-    static final double SHOOT_SETTLE_MS = 50;
+    // Right trigger gate toggle
+    private boolean gateToggleOpen = false;   // true = gate commanded open, false = locked closed
+    private boolean gateTriggerPrev = false;
     static final double TRIGGER_DEADBAND = 0.05;
 
     private int manualZeroState = 0;
@@ -104,7 +100,7 @@ public class tele_red extends LinearOpMode {
         DcMotor Gate = hardwareMap.get(DcMotor.class, "transfer");
         Servo depollinator= hardwareMap.get(Servo.class, "depop");
         VoltageSensor ControlHub_VoltageSensor = hardwareMap.get(VoltageSensor.class, "Control Hub");
-       //1 is red_close, 2 is blue_close, 3 is red_far 4 is blue_far
+        //1 is red_close, 2 is blue_close, 3 is red_far 4 is blue_far
         lime = new Limelight( hardwareMap, pipeline) ;
 
         DcMotorEx gateEx = (DcMotorEx) Gate;
@@ -140,6 +136,13 @@ public class tele_red extends LinearOpMode {
         follower.update();
         waitForStart();
 
+        // Lock the gate in its initialization position the moment the opmode runs:
+        // the current physical position becomes 0 and the gate is held there (RUN_TO_POSITION).
+        ftc_fns.zero_gate(Gate);
+        gate_zeroed = true;
+        gateToggleOpen = false;
+        mark("gate locked at init position");
+
         depollinator.setPosition(0.1);
 
         Thread watchdog = new Thread(() -> {
@@ -164,9 +167,9 @@ public class tele_red extends LinearOpMode {
                 Intake.setPower(0);
                 follower.manual();
                 automatedDrive = false;
-                shootState = 0;
                 manualZeroState = 0;
-                shootTriggerPrev = false;
+                gateTriggerPrev = false;
+                gateToggleOpen = false;
                 shoot_toggle = false;
                 depollinator.setPosition(0.1);
                 depolStart = 0;
@@ -200,14 +203,14 @@ public class tele_red extends LinearOpMode {
                 telemetry.addData("Last action", "%s (%.1fs ago)", lastAction, getRuntime() - lastActionAt);
                 telemetry.addData("Aim ok / tries / last ok", "%d / %d / %b", aimSuccesses, aimAttempts, lastAimSuccess);
                 telemetry.addData("Last A-shot dist / rpm cmd", "%.2f / %.0f", lastShotDist, lastShotRpm);
-                telemetry.addData("Shots fired (A + R trigger)", "%d", shotCount);
+                telemetry.addData("Auto shots fired (A)", "%d", shotCount);
 
                 long depolLeft = (depolStart == 0) ? 0
                         : Math.max(0, DEPOL_SPINUP_TIME - (nowMs - depolStart));
                 telemetry.addLine("=== FLAGS ===");
                 telemetry.addData("shoot_toggle / RB held", "%b / %b", shoot_toggle, gamepad1.right_bumper);
-                telemetry.addData("shootState / zeroState", "%d / %d", shootState, manualZeroState);
-                telemetry.addData("gate_zeroed / zero timer ms", "%b / %.0f", gate_zeroed, zeroGateTimer.milliseconds());
+                telemetry.addData("gateToggleOpen / zeroState", "%b / %d", gateToggleOpen, manualZeroState);
+                telemetry.addData("gate_zeroed", "%b", gate_zeroed);
                 telemetry.addData("automatedDrive / follower busy", "%b / %b", automatedDrive, follower.isBusy());
                 telemetry.addData("depol ms left", "%d", depolLeft);
                 telemetry.addData("abort (Start+Back)", "%b", abort);
@@ -240,7 +243,7 @@ public class tele_red extends LinearOpMode {
                 telemetry.addLine("=== INTAKE ===");
                 telemetry.addData("Pwr / vel / dir", "%.2f / %.0f / %s",
                         Intake.getPower(), intakeEx.getVelocity(), Intake.getDirection());
-                telemetry.addData("Triggers L(spit) / R(shoot)", "%.2f / %.2f", gamepad1.left_trigger, gamepad1.right_trigger);
+                telemetry.addData("Triggers L(spit) / R(gate toggle)", "%.2f / %.2f", gamepad1.left_trigger, gamepad1.right_trigger);
 
                 int gatePos = Gate.getCurrentPosition();
                 int gateTgt = Gate.getTargetPosition();
@@ -296,15 +299,6 @@ public class tele_red extends LinearOpMode {
                 depolStart = 0;
             }
 
-            if (!gate_zeroed) {
-                if (zeroGateTimer.milliseconds() >= 1500) {
-                    ftc_fns.zero_gate(Gate);
-
-                    gate_zeroed = true;
-                    mark("auto gate zero");
-                }
-            }
-
             if (!automatedDrive) {
                 follower.manual(
                         -gamepad1.left_stick_y,
@@ -322,39 +316,32 @@ public class tele_red extends LinearOpMode {
             spitout_trigger = gamepad1.left_trigger;
             shoot_trigger = gamepad1.right_trigger;
 
-            boolean shootHeld = shoot_trigger > TRIGGER_DEADBAND;
-            if (shootState == 0 && shootHeld && !shootTriggerPrev && manualZeroState == 0) {
-                mark("R-trigger manual shot");
-                shotCount++;
-                Intake.setPower(0);
-                ftc_fns.lift_gate(false, Gate, Intake);
-                shootTimer.reset();
-                shootState = 1;
-            } else if (shootState == 1) {
-                if (ftc_fns.gate_at_open(Gate) || shootTimer.milliseconds() >= GATE_OPEN_TIMEOUT_MS) {
-                    Intake.setPower(ftc_fns.shoot_trigger_intake_pwr);
-                    shootTimer.reset();
-                    shootState = 2;
+            // ---- Right trigger: gate TOGGLE (press once = open, press again = close) ----
+            boolean gateTriggerHeld = shoot_trigger > TRIGGER_DEADBAND;
+            if (gateTriggerHeld && !gateTriggerPrev && manualZeroState == 0) {
+                gateToggleOpen = !gateToggleOpen;
+                if (gateToggleOpen) {
+                    ftc_fns.lift_gate(false, Gate, Intake);
+                    mark("R-trigger gate OPEN");
+                } else {
+                    ftc_fns.close_gate(Gate);
+                    mark("R-trigger gate CLOSED");
                 }
-            } else if (shootState == 2 && shootTimer.milliseconds() >= SHOOT_FEED_MS) {
-                Intake.setPower(0);
-                shootTimer.reset();
-                shootState = 3;
-            } else if (shootState == 3 && shootTimer.milliseconds() >= SHOOT_SETTLE_MS) {
-                ftc_fns.close_gate(Gate);
-                shootState = 0;
             }
-            shootTriggerPrev = shootHeld;
+            gateTriggerPrev = gateTriggerHeld;
 
-            if (shootState == 0) {
-                boolean gateOpen = Gate.getCurrentPosition() > 100;
-                boolean intakeHeld = gamepad1.right_bumper && !gateOpen && manualZeroState == 0;
+            // ---- Intake ----
+            // RB held: pickup power when gate is closed, feed power when gate is open (to shoot).
+            // Left trigger (spit-out) overrides RB.
+            {
+                boolean intakeHeld = gamepad1.right_bumper && manualZeroState == 0;
                 double desired;
                 if (spitout_trigger > TRIGGER_DEADBAND) {
                     desired = -spitout_trigger;
-                    if (!intakeHeldPrev) { }
                 } else if (intakeHeld) {
-                    desired = ftc_fns.ball_pickup_intake_pwr * power_adj;
+                    desired = (gateToggleOpen
+                            ? ftc_fns.shoot_trigger_intake_pwr
+                            : ftc_fns.ball_pickup_intake_pwr) * power_adj;
                 } else {
                     desired = INTAKE_IDLE_POWER;
                 }
@@ -384,8 +371,9 @@ public class tele_red extends LinearOpMode {
                 mark("LB shooter " + (shoot_toggle ? "ON" : "OFF"));
             }
 
-            if (gamepad1.xWasPressed() && manualZeroState == 0 && shootState == 0) {
+            if (gamepad1.xWasPressed() && manualZeroState == 0) {
                 mark("X gate re-zero");
+                gateToggleOpen = false;
                 Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
                 Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
                 Gate.setDirection(DcMotor.Direction.FORWARD);
@@ -416,15 +404,17 @@ public class tele_red extends LinearOpMode {
                 mark("dpad-up rpm +50");
             }
 
-            if (gamepad1.aWasPressed() && shootState == 0 && manualZeroState == 0) {
+            if (gamepad1.aWasPressed() && manualZeroState == 0) {
                 Intake.setPower(0);
                 int near_shot = 1;
 
                 telemetry.addData("Near Shot 1:", near_shot);
 
-                if (Gate.getCurrentPosition()>100) {
+                // Make sure the gate starts closed; the toggle state follows the gate.
+                if (Gate.getCurrentPosition()>100 || gateToggleOpen) {
                     ftc_fns.close_gate(Gate);
                 }
+                gateToggleOpen = false;
 
                 aimAttempts++;
                 ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
@@ -446,7 +436,9 @@ public class tele_red extends LinearOpMode {
                     ftc_fns.set_shooter_speed(
                             shotRpm,
                             true, Shoot, telemetry, gamepad1);
+                    // make_near_shot opens the gate, shoots, then closes it again
                     ftc_fns.make_near_shot(power_adj, true, true, Intake, Gate);
+                    gateToggleOpen = false;
                     shotCount++;
                     mark(String.format("A auto-shot @ %.2f m, %.0f rpm", dist, shotRpm));
                     Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0, 0, ftc_fns.pidf_f/4);
