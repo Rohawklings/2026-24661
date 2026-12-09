@@ -9,6 +9,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 
@@ -86,6 +87,9 @@ public class tele_red extends LinearOpMode {
                 .linear(currentPose.heading(), Math.toRadians(90), 0.8);
     }
 
+    // =====================================================================
+    // MAIN
+    // =====================================================================
     @Override
     public void runOpMode()  {
         abort = false;
@@ -109,42 +113,129 @@ public class tele_red extends LinearOpMode {
         List<DcMotor> allMotors = Arrays.asList(
                 FrontLeft, FrontRight, BackLeft, BackRight
         );
-        allMotors.forEach(motor -> {
-            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-            motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-            motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        });
+        setupDriveMotors(allMotors);
 
         ftc_fns.set_motor_orientations_PIDF_and_zero_power_behavior(
                 FrontLeft, FrontRight, BackLeft, BackRight,
                 Shoot, Intake, Gate
         );
 
+        setupTelemetryAndHubs();
+
+        double curr_vol = ControlHub_VoltageSensor.getVoltage();
+        double power_adj = ftc_fns.adjust_power(curr_vol, telemetry);
+
+        initFollower();
+        waitForStart();
+
+        lockGateAtStart(Gate, depollinator);
+        Thread watchdog = startWatchdog();
+
+        follower.manual();
+        loopTimer.reset();
+        while (opModeIsActive()) {
+
+            if (abortRequested) {
+                abortSoftReset(FrontLeft, FrontRight, BackLeft, BackRight, Shoot, Intake, Gate, depollinator);
+                continue;
+            }
+
+            if (gamepad1.bWasPressed()) cyclePipeline();
+
+            updateLoopTiming();
+
+            long nowMs = System.currentTimeMillis();
+            if (nowMs >= hideTelemetryUntil && nowMs >= nextTelemetryMs) {
+                nextTelemetryMs = nowMs + TELEMETRY_INTERVAL_MS;
+
+                telemetrySystem(ControlHub_VoltageSensor, curr_vol, power_adj);
+                telemetryEvents();
+                telemetryFlags(nowMs);
+                telemetryDrive(FrontLeft, FrontRight, BackLeft, BackRight);
+                telemetryShooter(Shoot);
+                telemetryIntake(Intake, intakeEx);
+                telemetryGate(Gate);
+                telemetryDepollinator(depollinator);
+                telemetryLimelight();
+                telemetryButtons();
+                telemetry.update();
+            }
+
+            follower.update();
+
+            if (gamepad1.yWasPressed()) pulseDepollinator(depollinator);
+            if (depolStart != 0 && (System.currentTimeMillis() - depolStart) > DEPOL_SPINUP_TIME) {
+                retractDepollinator(depollinator);
+            }
+
+            if (!automatedDrive) driveManual();
+
+            if (gamepad1.dpad_left) rezeroHeading();
+
+            spitout_trigger = gamepad1.left_trigger;
+            shoot_trigger = gamepad1.right_trigger;
+            updateGateToggle(Gate, Intake);
+            updateIntake(Intake, power_adj);
+
+            if (gamepad1.leftBumperWasPressed()) toggleShooter(Shoot);
+            if(gamepad1.dpadRightWasPressed())spit_shooter(Shoot);
+            if (gamepad1.xWasPressed() || manualZeroState == 1) zeroGate(Gate, Intake, gateEx, power_adj);
+
+            if (gamepad1.dpadDownWasPressed()) {
+                adjustShooterRpm(-50, "dpad-down");
+            } else if (gamepad1.dpadUpWasPressed()) {
+                adjustShooterRpm(50, "dpad-up");
+            }
+
+            if (gamepad1.aWasPressed() && manualZeroState == 0) autoAim(Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
+            if (gamepad1.dpadRightWasPressed()) startParkPath();
+
+            if (automatedDrive && (gamepad1.backWasPressed() || !follower.isBusy())) stopParkPath();
+        }
+
+        watchdog.interrupt();
+    }
+
+    // =====================================================================
+    // INIT
+    // =====================================================================
+    private void setupDriveMotors(List<DcMotor> allMotors) {
+        allMotors.forEach(motor -> {
+            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+            motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        });
+    }
+
+    private void setupTelemetryAndHubs() {
         telemetry.setDisplayFormat(Telemetry.DisplayFormat.MONOSPACE);
         telemetry.setMsTransmissionInterval(50);
 
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
         }
+    }
 
-        double curr_vol = ControlHub_VoltageSensor.getVoltage();
-        double power_adj = ftc_fns.adjust_power(curr_vol, telemetry);
-
+    private void initFollower() {
         follower = Constants.create(hardwareMap);
         follower.setPose(
                 startPose == null ? p.of(120.5, 131.685, Math.toRadians(0)) : startPose);
         follower.update();
-        waitForStart();
+    }
 
-        // Lock the gate in its initialization position the moment the opmode runs:
-        // the current physical position becomes 0 and the gate is held there (RUN_TO_POSITION).
+    /** Lock the gate in its initialization position the moment the opmode runs:
+     *  the current physical position becomes 0 and the gate is held there (RUN_TO_POSITION). */
+    private void lockGateAtStart(DcMotor Gate, Servo depollinator) {
         ftc_fns.zero_gate(Gate);
         gate_zeroed = true;
         gateToggleOpen = false;
         mark("gate locked at init position");
 
         depollinator.setPosition(0.1);
+    }
 
+    /** Own thread so Start+Back still works while the main loop is blocked inside auto_aim() etc. */
+    private Thread startWatchdog() {
         Thread watchdog = new Thread(() -> {
             while (!Thread.currentThread().isInterrupted() && !isStopRequested()) {
                 if (gamepad1.start && gamepad1.back) {
@@ -155,314 +246,359 @@ public class tele_red extends LinearOpMode {
             }
         });
         watchdog.start();
+        return watchdog;
+    }
 
+    // =====================================================================
+    // ABORT / PIPELINE / TIMING
+    // =====================================================================
+    private void abortSoftReset(DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight,
+                                DcMotorEx Shoot, DcMotor Intake, DcMotor Gate, Servo depollinator) {
+        FrontLeft.setPower(0); FrontRight.setPower(0);
+        BackLeft.setPower(0);  BackRight.setPower(0);
+        Shoot.setPower(0);
+        Intake.setPower(0);
         follower.manual();
+        automatedDrive = false;
+        manualZeroState = 0;
+        gateTriggerPrev = false;
+        gateToggleOpen = false;
+        shoot_toggle = false;
+        depollinator.setPosition(0.1);
+        depolStart = 0;
+        ftc_fns.close_gate(Gate);
+        abort = false;
+        abortRequested = false;
+        mark("ABORT: soft reset");
+    }
+
+    private void cyclePipeline() {
+        pipeline=(pipeline+1)%5;
+        if(pipeline==0)pipeline=1;
+    }
+
+    private void updateLoopTiming() {
+        loopMs = loopTimer.milliseconds();
         loopTimer.reset();
-        while (opModeIsActive()) {
+        if (loopCount++ > 5) maxLoopMs = Math.max(maxLoopMs, loopMs);
+    }
 
-            if (abortRequested) {
-                FrontLeft.setPower(0); FrontRight.setPower(0);
-                BackLeft.setPower(0);  BackRight.setPower(0);
-                Shoot.setPower(0);
-                Intake.setPower(0);
-                follower.manual();
-                automatedDrive = false;
-                manualZeroState = 0;
-                gateTriggerPrev = false;
-                gateToggleOpen = false;
-                shoot_toggle = false;
-                depollinator.setPosition(0.1);
-                depolStart = 0;
+    // =====================================================================
+    // DRIVE
+    // =====================================================================
+    private void driveManual() {
+        follower.manual(
+                -gamepad1.left_stick_y,
+                -gamepad1.left_stick_x * 1.2,
+                -gamepad1.right_stick_x
+        );
+    }
+
+    private void rezeroHeading() {
+        Pose currentPose = follower.pose();
+        follower.setPose(new Pose(currentPose.x(), currentPose.y(), 0));
+        mark("dpad-left heading rezero");
+    }
+
+    private void startParkPath() {
+        follower.follow(parkingPath());
+        automatedDrive = true;
+        mark("dpad-right park path started");
+    }
+
+    private void stopParkPath() {
+        follower.manual();
+        automatedDrive = false;
+        mark("park path ended / cancelled");
+    }
+
+    // =====================================================================
+    // DEPOLLINATOR
+    // =====================================================================
+    private void pulseDepollinator(Servo depollinator) {
+        depollinator.setPosition(0.5);
+        depolStart = System.currentTimeMillis();
+        mark("Y depollinator pulse");
+    }
+
+    private void retractDepollinator(Servo depollinator) {
+        depollinator.setPosition(0.1);
+        depolStart = 0;
+    }
+
+
+
+
+    /** Right trigger: gate TOGGLE (press once = open, press again = close). Called every loop. */
+    private void updateGateToggle(DcMotor Gate, DcMotor Intake) {
+        boolean gateTriggerHeld = shoot_trigger > TRIGGER_DEADBAND;
+        if (gateTriggerHeld && !gateTriggerPrev && manualZeroState == 0) {
+            gateToggleOpen = !gateToggleOpen;
+            if (gateToggleOpen) {
+                ftc_fns.lift_gate(false, Gate, Intake);
+                mark("R-trigger gate OPEN");
+            } else {
                 ftc_fns.close_gate(Gate);
-                abort = false;
-                abortRequested = false;
-                mark("ABORT: soft reset");
-                continue;
-            }
-            if(gamepad1.bWasPressed()){
-                pipeline=(pipeline+1)%5;
-                if(pipeline==0)pipeline=1;
-            }
-            loopMs = loopTimer.milliseconds();
-            loopTimer.reset();
-            if (loopCount++ > 5) maxLoopMs = Math.max(maxLoopMs, loopMs);
-
-            long nowMs = System.currentTimeMillis();
-            if (nowMs >= hideTelemetryUntil && nowMs >= nextTelemetryMs) {
-                nextTelemetryMs = nowMs + TELEMETRY_INTERVAL_MS;
-
-                telemetry.addLine("=== SYSTEM ===");
-                telemetry.addData("Loop ms / max / Hz", "%.1f / %.1f / %.0f",
-                        loopMs, maxLoopMs, 1000.0 / Math.max(loopMs, 0.001));
-                telemetry.addData("Battery V now / at start", "%.2f / %.2f",
-                        ControlHub_VoltageSensor.getVoltage(), curr_vol);
-                telemetry.addData("power_adj (fixed at start)", "%.2f", power_adj);
-                telemetry.addData("Runtime s", "%.1f", getRuntime());
-
-                telemetry.addLine("=== LAST EVENTS ===");
-                telemetry.addData("Last action", "%s (%.1fs ago)", lastAction, getRuntime() - lastActionAt);
-                telemetry.addData("Aim ok / tries / last ok", "%d / %d / %b", aimSuccesses, aimAttempts, lastAimSuccess);
-                telemetry.addData("Last A-shot dist / rpm cmd", "%.2f / %.0f", lastShotDist, lastShotRpm);
-                telemetry.addData("Auto shots fired (A)", "%d", shotCount);
-
-                long depolLeft = (depolStart == 0) ? 0
-                        : Math.max(0, DEPOL_SPINUP_TIME - (nowMs - depolStart));
-                telemetry.addLine("=== FLAGS ===");
-                telemetry.addData("shoot_toggle / RB held", "%b / %b", shoot_toggle, gamepad1.right_bumper);
-                telemetry.addData("gateToggleOpen / zeroState", "%b / %d", gateToggleOpen, manualZeroState);
-                telemetry.addData("gate_zeroed", "%b", gate_zeroed);
-                telemetry.addData("automatedDrive / follower busy", "%b / %b", automatedDrive, follower.isBusy());
-                telemetry.addData("depol ms left", "%d", depolLeft);
-                telemetry.addData("abort (Start+Back)", "%b", abort);
-
-                Pose pose = follower.pose();
-                telemetry.addLine("=== DRIVE ===");
-                telemetry.addData("Pose x / y", "%.2f / %.2f", pose.x(), pose.y());
-                telemetry.addData("Heading deg / rad", "%.1f / %.3f", Math.toDegrees(pose.heading()), pose.heading());
-                telemetry.addData("Sticks LX / LY / RX", "%.2f / %.2f / %.2f",
-                        gamepad1.left_stick_x, gamepad1.left_stick_y, gamepad1.right_stick_x);
-                telemetry.addData("Cmd fwd / strafe / turn", "%.2f / %.2f / %.2f",
-                        -gamepad1.left_stick_y, -gamepad1.left_stick_x * 1.2, -gamepad1.right_stick_x);
-                telemetry.addData("Pwr FL/FR/BL/BR", "%.2f / %.2f / %.2f / %.2f",
-                        FrontLeft.getPower(), FrontRight.getPower(), BackLeft.getPower(), BackRight.getPower());
-                telemetry.addData("Pos FL/FR/BL/BR", "%d / %d / %d / %d",
-                        FrontLeft.getCurrentPosition(), FrontRight.getCurrentPosition(),
-                        BackLeft.getCurrentPosition(), BackRight.getCurrentPosition());
-
-                double shootTps = Shoot.getVelocity();
-                double nearTps = ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE);
-                telemetry.addLine("=== SHOOTER ===");
-                telemetry.addData("Vel tps / rpm", "%.0f / %.0f", shootTps, ftc_fns.convert_tps_to_rpm(shootTps));
-                telemetry.addData("Base rpm near / far", "%.0f / %.0f",
-                        ftc_fns.near_shot_shooter_rpm, ftc_fns.far_shot_shooter_rpm);
-                telemetry.addData("Scale", "%.2f", SHOOTER_SCALE);
-                telemetry.addData("Near target tps / % of target", "%.0f / %.1f%%", nearTps, 100.0 * shootTps / nearTps);
-                telemetry.addData("Spin-down threshold tps (80%)", "%.0f", nearTps * 0.8);
-                telemetry.addData("Pwr / mode / dir", "%.2f / %s / %s", Shoot.getPower(), Shoot.getMode(), Shoot.getDirection());
-
-                telemetry.addLine("=== INTAKE ===");
-                telemetry.addData("Pwr / vel / dir", "%.2f / %.0f / %s",
-                        Intake.getPower(), intakeEx.getVelocity(), Intake.getDirection());
-                telemetry.addData("Triggers L(spit) / R(gate toggle)", "%.2f / %.2f", gamepad1.left_trigger, gamepad1.right_trigger);
-
-                int gatePos = Gate.getCurrentPosition();
-                int gateTgt = Gate.getTargetPosition();
-                telemetry.addLine("=== GATE ===");
-                telemetry.addData("Pos / target / error", "%d / %d / %d", gatePos, gateTgt, gateTgt - gatePos);
-                telemetry.addData("Pwr / mode / dir / busy", "%.2f / %s / %s / %b",
-                        Gate.getPower(), Gate.getMode(), Gate.getDirection(), Gate.isBusy());
-                telemetry.addData("gate open (pos>100)", "%b", gatePos > 100);
-                telemetry.addData("gate_up_position / move pwr", "%d / %.2f",
-                        ftc_fns.gate_up_position, ftc_fns.gate_move_power);
-
-                telemetry.addData("Depollinator pos", "%.2f", depollinator.getPosition());
-
-                telemetry.addLine("=== LIMELIGHT ===");
-                LLResult llr = lime.getLatestResult();
-                telemetry.addData("Pipeline", Map.of(
-                        1, "red_near",
-                        2, "blue_near",
-                        3,"red_far",
-                        4,"blue_far"
-                ).get(pipeline));
-                telemetry.addData("Pipeline #:",pipeline);
-                if (llr == null) {
-                    telemetry.addData("Result", "null");
-                } else {
-                    telemetry.addData("Valid", llr.isValid());
-                    telemetry.addData("tx / ty / ta", "%.2f / %.2f / %.3f", llr.getTx(), llr.getTy(), llr.getTa());
-                    telemetry.addData("is_near_2 would say (ta > 0.6)", llr.getTa() > 0.6 ? "NEAR" : "FAR");
-                }
-                double limeDist = lime.getDistance();
-                telemetry.addData("Distance", "%.2f", limeDist);
-                telemetry.addData("Predicted A-shot rpm", limeDist > 0.5
-                        ? String.format("%.0f", ftc_fns.near_shot_shooter_rpm * 0.7 * limeDist / Math.sqrt(Math.max(limeDist - 0.5, 0.25)) * SHOOTER_SCALE)
-                        : "n/a (dist <= 0.5)");
-
-                telemetry.addLine("=== BUTTONS ===");
-                telemetry.addData("A B X Y", "%b %b %b %b", gamepad1.a, gamepad1.b, gamepad1.x, gamepad1.y);
-                telemetry.addData("LB RB Back", "%b %b %b", gamepad1.left_bumper, gamepad1.right_bumper, gamepad1.back);
-                telemetry.addData("Dpad U D L R", "%b %b %b %b",
-                        gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right);
-                telemetry.update();
-            }
-
-            follower.update();
-
-            if (gamepad1.yWasPressed()) {
-                depollinator.setPosition(0.5);
-                depolStart = System.currentTimeMillis();
-                mark("Y depollinator pulse");
-            }
-            if (depolStart != 0 && (System.currentTimeMillis() - depolStart) > DEPOL_SPINUP_TIME) {
-                depollinator.setPosition(0.1);
-                depolStart = 0;
-            }
-
-            if (!automatedDrive) {
-                follower.manual(
-                        -gamepad1.left_stick_y,
-                        -gamepad1.left_stick_x * 1.2,
-                        -gamepad1.right_stick_x
-                );
-            }
-
-            if (gamepad1.dpad_left) {
-                Pose currentPose = follower.pose();
-                follower.setPose(new Pose(currentPose.x(), currentPose.y(), 0));
-                mark("dpad-left heading rezero");
-            }
-
-            spitout_trigger = gamepad1.left_trigger;
-            shoot_trigger = gamepad1.right_trigger;
-
-            // ---- Right trigger: gate TOGGLE (press once = open, press again = close) ----
-            boolean gateTriggerHeld = shoot_trigger > TRIGGER_DEADBAND;
-            if (gateTriggerHeld && !gateTriggerPrev && manualZeroState == 0) {
-                gateToggleOpen = !gateToggleOpen;
-                if (gateToggleOpen) {
-                    ftc_fns.lift_gate(false, Gate, Intake);
-                    mark("R-trigger gate OPEN");
-                } else {
-                    ftc_fns.close_gate(Gate);
-                    mark("R-trigger gate CLOSED");
-                }
-            }
-            gateTriggerPrev = gateTriggerHeld;
-
-            // ---- Intake ----
-            // RB held: pickup power when gate is closed, feed power when gate is open (to shoot).
-            // Left trigger (spit-out) overrides RB.
-            {
-                boolean intakeHeld = gamepad1.right_bumper && manualZeroState == 0;
-                double desired;
-                if (spitout_trigger > TRIGGER_DEADBAND) {
-                    desired = -spitout_trigger;
-                } else if (intakeHeld) {
-                    desired = (gateToggleOpen
-                            ? ftc_fns.shoot_trigger_intake_pwr
-                            : ftc_fns.ball_pickup_intake_pwr) * power_adj;
-                } else {
-                    desired = INTAKE_IDLE_POWER;
-                }
-                if (Math.abs(Intake.getPower() - desired) > 0.001) {
-                    Intake.setPower(desired);
-                }
-                if (intakeHeld && !intakeHeldPrev) mark("RB intake HOLD");
-                if (!intakeHeld && intakeHeldPrev) mark("RB intake released");
-                intakeHeldPrev = intakeHeld;
-            }
-
-            if (gamepad1.leftBumperWasPressed()) {
-                shoot_toggle = ! shoot_toggle;
-                if (Shoot.getVelocity() > ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE * 0.8)
-                ) {
-                    ftc_fns.set_shooter_speed(
-                            0, false, Shoot, telemetry, gamepad1);
-                    shoot_toggle = false;
-                }
-                if (shoot_toggle) {
-                    ftc_fns.set_shooter_speed(
-                            ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE, true, Shoot, telemetry, gamepad1);
-                } else {
-                    ftc_fns.set_shooter_speed(
-                            0, false, Shoot, telemetry, gamepad1);
-                }
-                mark("LB shooter " + (shoot_toggle ? "ON" : "OFF"));
-            }
-
-            if (gamepad1.xWasPressed() && manualZeroState == 0) {
-                mark("X gate re-zero");
-                gateToggleOpen = false;
-                Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-                Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-                Gate.setDirection(DcMotor.Direction.FORWARD);
-                Gate.setPower(ftc_fns.init_gate_lift_pwr * power_adj);
-                Intake.setPower(0);
-                manualZeroTimer.reset();
-                manualZeroState = 1;
-            } else if (manualZeroState == 1) {
-                double t = manualZeroTimer.milliseconds();
-                boolean stalled = t > MANUAL_ZERO_STALL_MS && Math.abs(gateEx.getVelocity()) < 10;
-                boolean overTravel = Gate.getCurrentPosition() < -(int) (ftc_fns.gate_up_position * MANUAL_ZERO_MAX_TRAVEL);
-                boolean timedOut = t >= MANUAL_ZERO_MS;
-                if (stalled || overTravel || timedOut) {
-                    ftc_fns.zero_gate(Gate);
-                    ftc_fns.close_gate(Gate);
-                    manualZeroState = 0;
-                    mark("gate zeroed (" + (stalled ? "stall" : overTravel ? "travel limit" : "timeout") + ")");
-                }
-            }
-
-            if (gamepad1.dpadDownWasPressed()) {
-                ftc_fns.near_shot_shooter_rpm -= 50;
-                ftc_fns.far_shot_shooter_rpm -= 50;
-                mark("dpad-down rpm -50");
-            } else if (gamepad1.dpadUpWasPressed()) {
-                ftc_fns.near_shot_shooter_rpm += 50;
-                ftc_fns.far_shot_shooter_rpm += 50;
-                mark("dpad-up rpm +50");
-            }
-
-            if (gamepad1.aWasPressed() && manualZeroState == 0) {
-                Intake.setPower(0);
-                int near_shot = 1;
-
-                telemetry.addData("Near Shot 1:", near_shot);
-
-                // Make sure the gate starts closed; the toggle state follows the gate.
-                if (Gate.getCurrentPosition()>100 || gateToggleOpen) {
-                    ftc_fns.close_gate(Gate);
-                }
-                gateToggleOpen = false;
-
-                aimAttempts++;
-                ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
-                        false, true, FrontLeft, FrontRight, BackLeft, BackRight,
-                        lime, telemetry, gamepad1);
-                boolean aimed = result_pair.isSuccess();
-                lastAimSuccess = aimed;
-
-                if (abortRequested) {
-                    mark("A shot cancelled by abort");
-                } else if (aimed) {
-                    aimSuccesses++;
-                    double dist = ftc_fns.get_dist_safe(lime, true);
-                    telemetry.addData("Near shot aim succeeded - distance", dist);
-                    double shotRpm = ftc_fns.near_shot_shooter_rpm * 0.7 * dist / Math.sqrt(Math.max(dist - 0.5, 0.25)) * SHOOTER_SCALE;
-                    shotRpm = Math.min(shotRpm, ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE * 1.5);
-                    lastShotDist = dist;
-                    lastShotRpm = shotRpm;
-                    ftc_fns.set_shooter_speed(
-                            shotRpm,
-                            true, Shoot, telemetry, gamepad1);
-                    // make_near_shot opens the gate, shoots, then closes it again
-                    ftc_fns.make_near_shot(power_adj, true, true, Intake, Gate);
-                    gateToggleOpen = false;
-                    shotCount++;
-                    mark(String.format("A auto-shot @ %.2f m, %.0f rpm", dist, shotRpm));
-                    Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0, 0, ftc_fns.pidf_f/4);
-                    Shoot.setPower(0.4 * SHOOTER_SCALE);
-                    Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p, 0, 0, ftc_fns.pidf_f);
-                } else {
-                    mark("A aim FAILED");
-                    hideTelemetryUntil = System.currentTimeMillis() + 5000;
-                }
-            }
-
-            if (gamepad1.dpadRightWasPressed()) {
-                follower.follow(parkingPath());
-                automatedDrive = true;
-                mark("dpad-right park path started");
-            }
-
-            if (automatedDrive && (gamepad1.backWasPressed() || !follower.isBusy())) {
-                follower.manual();
-                automatedDrive = false;
-                mark("park path ended / cancelled");
+                mark("R-trigger gate CLOSED");
             }
         }
+        gateTriggerPrev = gateTriggerHeld;
+    }
 
-        watchdog.interrupt();
+    /**
+     * RB held: pickup power when gate is closed, feed power when gate is open (to shoot).
+     * Left trigger (spit-out) overrides RB. Called every loop.
+     */
+    private void updateIntake(DcMotor Intake, double power_adj) {
+        boolean intakeHeld = gamepad1.right_bumper && manualZeroState == 0;
+        double desired;
+        if (spitout_trigger > TRIGGER_DEADBAND) {
+            desired = -spitout_trigger;
+        } else if (intakeHeld) {
+            desired = (gateToggleOpen
+                    ? ftc_fns.shoot_trigger_intake_pwr
+                    : ftc_fns.ball_pickup_intake_pwr) * power_adj;
+        } else {
+            desired = INTAKE_IDLE_POWER;
+        }
+        if (Math.abs(Intake.getPower() - desired) > 0.001) {
+            Intake.setPower(desired);
+        }
+        if (intakeHeld && !intakeHeldPrev) mark("RB intake HOLD");
+        if (!intakeHeld && intakeHeldPrev) mark("RB intake released");
+        intakeHeldPrev = intakeHeld;
+    }
+
+    /** X: non-blocking manual gate re-zero. State 0 = start, state 1 = wait for stall / travel limit / timeout. */
+    private void zeroGate(DcMotor Gate, DcMotor Intake, DcMotorEx gateEx, double power_adj) {
+        if (manualZeroState == 0) {
+            mark("X gate re-zero");
+            gateToggleOpen = false;
+            Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+            Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            Gate.setDirection(DcMotor.Direction.FORWARD);
+            Gate.setPower(ftc_fns.init_gate_lift_pwr * power_adj);
+            Intake.setPower(0);
+            manualZeroTimer.reset();
+            manualZeroState = 1;
+        } else if (manualZeroState == 1) {
+            double t = manualZeroTimer.milliseconds();
+            boolean stalled = t > MANUAL_ZERO_STALL_MS && Math.abs(gateEx.getVelocity()) < 10;
+            boolean overTravel = Gate.getCurrentPosition() < -(int) (ftc_fns.gate_up_position * MANUAL_ZERO_MAX_TRAVEL);
+            boolean timedOut = t >= MANUAL_ZERO_MS;
+            if (stalled || overTravel || timedOut) {
+                ftc_fns.zero_gate(Gate);
+                ftc_fns.close_gate(Gate);
+                manualZeroState = 0;
+                mark("gate zeroed (" + (stalled ? "stall" : overTravel ? "travel limit" : "timeout") + ")");
+            }
+        }
+    }
+
+    // =====================================================================
+    // SHOOTER
+    // =====================================================================
+    /** Left bumper: spin shooter up / down. */
+    private void toggleShooter(DcMotorEx Shoot) {
+        shoot_toggle = ! shoot_toggle;
+        if (Shoot.getVelocity() > ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE * 0.8)
+        ) {
+            ftc_fns.set_shooter_speed(
+                    0, false, Shoot, telemetry, gamepad1);
+            shoot_toggle = false;
+        }
+        if (shoot_toggle) {
+            ftc_fns.set_shooter_speed(
+                    ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE, true, Shoot, telemetry, gamepad1);
+        } else {
+            ftc_fns.set_shooter_speed(
+                    0, false, Shoot, telemetry, gamepad1);
+        }
+        mark("LB shooter " + (shoot_toggle ? "ON" : "OFF"));
+    }
+    public void spit_shooter(DcMotorEx Shoot){
+        telemetry.addData("spitting"," ");
+        telemetry.update();
+        Shoot.setDirection(DcMotorSimple.Direction.REVERSE);
+        Shoot.setPower(0);
+        sleep(100);
+        Shoot.setPower(0.8);
+        sleep(2000);
+        Shoot.setPower(0);
+        Shoot.setVelocity(0);
+        Shoot.setDirection(DcMotorSimple.Direction.FORWARD);
+    }
+    /** D-pad up / down: base shooter rpm +/- 50. */
+    private void adjustShooterRpm(int delta, String button) {
+        ftc_fns.near_shot_shooter_rpm += delta;
+        ftc_fns.far_shot_shooter_rpm += delta;
+        mark(button + " rpm " + String.format("%+d", delta));
+    }
+
+    // =====================================================================
+    // AUTO AIM + SHOT
+    // =====================================================================
+    private void autoAim(DcMotor Intake, DcMotor Gate, DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight, DcMotorEx Shoot, double power_adj) {
+
+        Intake.setPower(0);
+        int near_shot = 1;
+
+        telemetry.addData("Near Shot 1:", near_shot);
+
+        // Make sure the gate starts closed; the toggle state follows the gate.
+        if (Gate.getCurrentPosition()>100 || gateToggleOpen) {
+            ftc_fns.close_gate(Gate);
+        }
+        gateToggleOpen = false;
+
+        aimAttempts++;
+        ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
+                false, true, FrontLeft, FrontRight, BackLeft, BackRight,
+                lime, telemetry, gamepad1);
+        boolean aimed = true;//result_pair.isSuccess();
+        lastAimSuccess = aimed;
+
+        if (abortRequested) {
+            mark("A shot cancelled by abort");
+        } else if (aimed) {
+            aimSuccesses++;
+            double dist = ftc_fns.get_dist_safe(lime, true);
+            telemetry.addData("Near shot aim succeeded - distance", dist);
+            double shotRpm = ftc_fns.near_shot_shooter_rpm * 0.7 * dist / Math.sqrt(Math.max(dist - 0.5, 0.25)) * SHOOTER_SCALE;
+            shotRpm = Math.min(shotRpm, ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE * 1.5);
+            lastShotDist = dist;
+            lastShotRpm = shotRpm;
+            ftc_fns.set_shooter_speed(
+                    shotRpm,
+                    true, Shoot, telemetry, gamepad1);
+            // make_near_shot opens the gate, shoots, then closes it again
+            ftc_fns.make_near_shot(power_adj, true, true, Intake, Gate);
+            gateToggleOpen = false;
+            shotCount++;
+            mark(String.format("A auto-shot @ %.2f m, %.0f rpm", dist, shotRpm));
+            Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0, 0, ftc_fns.pidf_f/4);
+            Shoot.setPower(0.4 * SHOOTER_SCALE);
+            Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p, 0, 0, ftc_fns.pidf_f);
+        } else {
+            mark("A aim FAILED");
+            hideTelemetryUntil = System.currentTimeMillis() + 5000;
+        }
+    }
+
+    // =====================================================================
+    // TELEMETRY SECTIONS
+    // =====================================================================
+    private void telemetrySystem(VoltageSensor ControlHub_VoltageSensor, double curr_vol, double power_adj) {
+        telemetry.addLine("=== SYSTEM ===");
+        telemetry.addData("Loop ms / max / Hz", "%.1f / %.1f / %.0f",
+                loopMs, maxLoopMs, 1000.0 / Math.max(loopMs, 0.001));
+        telemetry.addData("Battery V now / at start", "%.2f / %.2f",
+                ControlHub_VoltageSensor.getVoltage(), curr_vol);
+        telemetry.addData("power_adj (fixed at start)", "%.2f", power_adj);
+        telemetry.addData("Runtime s", "%.1f", getRuntime());
+    }
+
+    private void telemetryEvents() {
+        telemetry.addLine("=== LAST EVENTS ===");
+        telemetry.addData("Last action", "%s (%.1fs ago)", lastAction, getRuntime() - lastActionAt);
+        telemetry.addData("Aim ok / tries / last ok", "%d / %d / %b", aimSuccesses, aimAttempts, lastAimSuccess);
+        telemetry.addData("Last A-shot dist / rpm cmd", "%.2f / %.0f", lastShotDist, lastShotRpm);
+        telemetry.addData("Auto shots fired (A)", "%d", shotCount);
+    }
+
+    private void telemetryFlags(long nowMs) {
+        long depolLeft = (depolStart == 0) ? 0
+                : Math.max(0, DEPOL_SPINUP_TIME - (nowMs - depolStart));
+        telemetry.addLine("=== FLAGS ===");
+        telemetry.addData("shoot_toggle / RB held", "%b / %b", shoot_toggle, gamepad1.right_bumper);
+        telemetry.addData("gateToggleOpen / zeroState", "%b / %d", gateToggleOpen, manualZeroState);
+        telemetry.addData("gate_zeroed", "%b", gate_zeroed);
+        telemetry.addData("automatedDrive / follower busy", "%b / %b", automatedDrive, follower.isBusy());
+        telemetry.addData("depol ms left", "%d", depolLeft);
+        telemetry.addData("abort (Start+Back)", "%b", abort);
+    }
+
+    private void telemetryDrive(DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight) {
+        Pose pose = follower.pose();
+        telemetry.addLine("=== DRIVE ===");
+        telemetry.addData("Pose x / y", "%.2f / %.2f", pose.x(), pose.y());
+        telemetry.addData("Heading deg / rad", "%.1f / %.3f", Math.toDegrees(pose.heading()), pose.heading());
+        telemetry.addData("Sticks LX / LY / RX", "%.2f / %.2f / %.2f",
+                gamepad1.left_stick_x, gamepad1.left_stick_y, gamepad1.right_stick_x);
+        telemetry.addData("Cmd fwd / strafe / turn", "%.2f / %.2f / %.2f",
+                -gamepad1.left_stick_y, -gamepad1.left_stick_x * 1.2, -gamepad1.right_stick_x);
+        telemetry.addData("Pwr FL/FR/BL/BR", "%.2f / %.2f / %.2f / %.2f",
+                FrontLeft.getPower(), FrontRight.getPower(), BackLeft.getPower(), BackRight.getPower());
+        telemetry.addData("Pos FL/FR/BL/BR", "%d / %d / %d / %d",
+                FrontLeft.getCurrentPosition(), FrontRight.getCurrentPosition(),
+                BackLeft.getCurrentPosition(), BackRight.getCurrentPosition());
+    }
+
+    private void telemetryShooter(DcMotorEx Shoot) {
+        double shootTps = Shoot.getVelocity();
+        double nearTps = ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE);
+        telemetry.addLine("=== SHOOTER ===");
+        telemetry.addData("Vel tps / rpm", "%.0f / %.0f", shootTps, ftc_fns.convert_tps_to_rpm(shootTps));
+        telemetry.addData("Base rpm near / far", "%.0f / %.0f",
+                ftc_fns.near_shot_shooter_rpm, ftc_fns.far_shot_shooter_rpm);
+        telemetry.addData("Scale", "%.2f", SHOOTER_SCALE);
+        telemetry.addData("Near target tps / % of target", "%.0f / %.1f%%", nearTps, 100.0 * shootTps / nearTps);
+        telemetry.addData("Spin-down threshold tps (80%)", "%.0f", nearTps * 0.8);
+        telemetry.addData("Pwr / mode / dir", "%.2f / %s / %s", Shoot.getPower(), Shoot.getMode(), Shoot.getDirection());
+    }
+
+    private void telemetryIntake(DcMotor Intake, DcMotorEx intakeEx) {
+        telemetry.addLine("=== INTAKE ===");
+        telemetry.addData("Pwr / vel / dir", "%.2f / %.0f / %s",
+                Intake.getPower(), intakeEx.getVelocity(), Intake.getDirection());
+        telemetry.addData("Triggers L(spit) / R(gate toggle)", "%.2f / %.2f", gamepad1.left_trigger, gamepad1.right_trigger);
+    }
+
+    private void telemetryGate(DcMotor Gate) {
+        int gatePos = Gate.getCurrentPosition();
+        int gateTgt = Gate.getTargetPosition();
+        telemetry.addLine("=== GATE ===");
+        telemetry.addData("Pos / target / error", "%d / %d / %d", gatePos, gateTgt, gateTgt - gatePos);
+        telemetry.addData("Pwr / mode / dir / busy", "%.2f / %s / %s / %b",
+                Gate.getPower(), Gate.getMode(), Gate.getDirection(), Gate.isBusy());
+        telemetry.addData("gate open (pos>100)", "%b", gatePos > 100);
+        telemetry.addData("gate_up_position / move pwr", "%d / %.2f",
+                ftc_fns.gate_up_position, ftc_fns.gate_move_power);
+    }
+
+    private void telemetryDepollinator(Servo depollinator) {
+        telemetry.addData("Depollinator pos", "%.2f", depollinator.getPosition());
+    }
+
+    private void telemetryLimelight() {
+        telemetry.addLine("=== LIMELIGHT ===");
+        LLResult llr = lime.getLatestResult();
+        telemetry.addData("Pipeline", Map.of(
+                1, "red_near",
+                2, "blue_near",
+                3,"red_far",
+                4,"blue_far"
+        ).get(pipeline));
+        telemetry.addData("Pipeline #:",pipeline);
+        if (llr == null) {
+            telemetry.addData("Result", "null");
+        } else {
+            telemetry.addData("Valid", llr.isValid());
+            telemetry.addData("tx / ty / ta", "%.2f / %.2f / %.3f", llr.getTx(), llr.getTy(), llr.getTa());
+            telemetry.addData("is_near_2 would say (ta > 0.6)", llr.getTa() > 0.6 ? "NEAR" : "FAR");
+        }
+        double limeDist = lime.getDistance();
+        telemetry.addData("Distance", "%.2f", limeDist);
+        telemetry.addData("Predicted A-shot rpm", limeDist > 0.5
+                ? String.format("%.0f", ftc_fns.near_shot_shooter_rpm * 0.7 * limeDist / Math.sqrt(Math.max(limeDist - 0.5, 0.25)) * SHOOTER_SCALE)
+                : "n/a (dist <= 0.5)");
+    }
+
+    private void telemetryButtons() {
+        telemetry.addLine("=== BUTTONS ===");
+        telemetry.addData("A B X Y", "%b %b %b %b", gamepad1.a, gamepad1.b, gamepad1.x, gamepad1.y);
+        telemetry.addData("LB RB Back", "%b %b %b", gamepad1.left_bumper, gamepad1.right_bumper, gamepad1.back);
+        telemetry.addData("Dpad U D L R", "%b %b %b %b",
+                gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right);
     }
 }
