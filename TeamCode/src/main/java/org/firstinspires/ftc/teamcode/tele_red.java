@@ -12,6 +12,8 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
+import com.pedropathing.drivetrain.DrivePowers;
+import com.pedropathing.follower.ManualDrive;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
@@ -131,7 +133,6 @@ public class tele_red extends LinearOpMode {
         lockGateAtStart(Gate, depollinator);
         Thread watchdog = startWatchdog();
 
-        follower.manual();
         loopTimer.reset();
         while (opModeIsActive()) {
 
@@ -287,11 +288,20 @@ public class tele_red extends LinearOpMode {
     // DRIVE
     // =====================================================================
     private void driveManual() {
-        follower.manual(
-                -gamepad1.left_stick_y,
-                -gamepad1.left_stick_x * 1.2,
-                -gamepad1.right_stick_x
+//        follower.manual(
+//                -gamepad1.left_stick_y,
+//                -gamepad1.left_stick_x * 1.2,
+//                -gamepad1.right_stick_x
+//        );
+
+        DrivePowers powers = ManualDrive.fieldCentric(
+                gamepad1.left_stick_y,
+                gamepad1.left_stick_x,
+                gamepad1.right_stick_x,
+                follower.pose().heading()
         );
+        ManualDrive.driveOrHold(follower, powers);
+        follower.update();
     }
 
     private void rezeroHeading() {
@@ -451,7 +461,7 @@ public class tele_red extends LinearOpMode {
         ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
                 false, true, FrontLeft, FrontRight, BackLeft, BackRight,
                 lime, telemetry, gamepad1);
-        boolean aimed = true;//result_pair.isSuccess();
+        boolean aimed = result_pair.isSuccess();
         lastAimSuccess = aimed;
 
         if (abortRequested) {

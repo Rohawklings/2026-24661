@@ -19,7 +19,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Initialization
     public double init_gate_lift_pwr = -0.2;
-    public int gate_up_position  = 150;
+    public int gate_up_position  = 250;
 
     public double near_shot_shooter_rpm = 2500;
     public double far_shot_shooter_rpm = 2400;
@@ -208,7 +208,7 @@ public class ftc_2025_functions extends LinearOpMode {
             final_values.add(average(txs));
             final_values.add(average(tys));
             final_values.add(average(tas));
-            telemetry.addData("Limelight X values:", txs);
+            telemetry.addData("Limelight X values:", average(txs));
         }
 
         if (!bypass_sanity_check && !shouldStop()) {
