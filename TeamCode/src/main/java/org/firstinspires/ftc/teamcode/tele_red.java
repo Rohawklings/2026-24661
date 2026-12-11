@@ -187,7 +187,7 @@ public class tele_red extends LinearOpMode {
                 adjustShooterRpm(50, "dpad-up");
             }
 
-            if (gamepad1.aWasPressed() && manualZeroState == 0) autoAim(Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
+            if (gamepad1.aWasPressed() && manualZeroState == 0) autoShoot(Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
             if (gamepad1.dpadRightWasPressed()) startParkPath();
 
             if (automatedDrive && (gamepad1.backWasPressed() || !follower.isBusy())) stopParkPath();
@@ -326,9 +326,6 @@ public class tele_red extends LinearOpMode {
         depolStart = 0;
     }
 
-
-
-
     /** Right trigger: gate TOGGLE (press once = open, press again = close). Called every loop. */
     private void updateGateToggle(DcMotor Gate, DcMotor Intake) {
         boolean gateTriggerHeld = shoot_trigger > TRIGGER_DEADBAND;
@@ -436,10 +433,9 @@ public class tele_red extends LinearOpMode {
     }
 
     // =====================================================================
-    // AUTO AIM + SHOT
+    // AUTO AIM + SHOOT
     // =====================================================================
-    private void autoAim(DcMotor Intake, DcMotor Gate, DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight, DcMotorEx Shoot, double power_adj) {
-
+    private void autoShoot(DcMotor Intake, DcMotor Gate, DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight, DcMotorEx Shoot, double power_adj) {
         Intake.setPower(0);
         int near_shot = 1;
 
