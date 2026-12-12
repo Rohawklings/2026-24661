@@ -464,6 +464,9 @@ public class tele_red extends LinearOpMode {
         boolean aimed = result_pair.isSuccess();
         lastAimSuccess = aimed;
 
+        telemetry.addData("auto aim status: ", lastAimSuccess);
+        telemetry.update();
+/*
         if (abortRequested) {
             mark("A shot cancelled by abort");
         } else if (aimed) {
@@ -488,6 +491,7 @@ public class tele_red extends LinearOpMode {
             mark("A aim FAILED");
             hideTelemetryUntil = System.currentTimeMillis() + 5000;
         }
+ */
     }
 
     // =====================================================================

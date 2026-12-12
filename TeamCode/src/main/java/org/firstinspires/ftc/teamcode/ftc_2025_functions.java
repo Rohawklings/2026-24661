@@ -20,7 +20,7 @@ public class ftc_2025_functions extends LinearOpMode {
     // Initialization
     public double init_gate_lift_pwr = -0.2;
     public int gate_up_position  = 250;
-    public double driving_wheel_power = 0.5;
+    public double driving_wheel_power = 0.3;
 
     public double near_shot_shooter_rpm = 2500;
     public double far_shot_shooter_rpm = 2400;
