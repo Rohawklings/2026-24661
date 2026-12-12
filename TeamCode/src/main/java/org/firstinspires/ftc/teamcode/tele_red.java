@@ -80,6 +80,10 @@ public class tele_red extends LinearOpMode {
     // Drive mode: A+B+X+Y together toggles field-centric / robot-centric
     private boolean robotCentric = false;
     static final long COMBO_WINDOW_MS = 120;   // how long a face button waits to see if it's part of the 4-button combo
+<<<<<<< HEAD
+=======
+    static final double STICK_SIGN = -1;       // -1 = inverted sticks, 1 = original
+>>>>>>> e4f0682 (auto)
     private long pendA = 0, pendB = 0, pendX = 0, pendY = 0;   // 0 = nothing pending
     private boolean comboLatch = false;        // true from combo until all four are released
     private boolean fireA, fireB, fireX, fireY;
@@ -354,9 +358,15 @@ public class tele_red extends LinearOpMode {
         // stick inputs aren't rotated by the robot's pose.
         double heading = robotCentric ? 0 : follower.pose().heading();
         DrivePowers powers = ManualDrive.fieldCentric(
+<<<<<<< HEAD
                 gamepad1.left_stick_y,
                 gamepad1.left_stick_x,
                 gamepad1.right_stick_x,
+=======
+                STICK_SIGN * gamepad1.left_stick_y,
+                STICK_SIGN * gamepad1.left_stick_x,
+                STICK_SIGN * gamepad1.right_stick_x,
+>>>>>>> e4f0682 (auto)
                 heading
         );
         follower.manual(powers);

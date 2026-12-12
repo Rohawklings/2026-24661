@@ -1,4 +1,96 @@
 package org.firstinspires.ftc.teamcode;
 
-public class auto_base {
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
+
+public abstract class auto_base extends LinearOpMode {
+    ftc_2025_functions fns = new ftc_2025_functions();
+
+    // ---- Tunables ----
+    static final double DRIVE_POWER      = 0.4;
+    static final long   DRIVE_FWD_MS     = 650;   // tune: how far "forward for a bit" goes
+    static final double PRESPIN_SCALE    = 0.95;  // same idea as teleop SHOOTER_SCALE
+    static final int    SHOT_CYCLES      = 1;     // raise to 3 if one feed cycle doesn't clear the preload
+    static final long   SETTLE_MS        = 150;   // let the bot stop rocking before aiming
+
+    /** true = blue alliance (Limelight pipeline 2), false = red (pipeline 1). */
+    protected abstract boolean isBlue();
+
+    @Override
+    public void runOpMode() {
+        DcMotor FrontLeft  = hardwareMap.get(DcMotor.class, "LUmotor");
+        DcMotor FrontRight = hardwareMap.get(DcMotor.class, "RUmotor");
+        DcMotor BackLeft   = hardwareMap.get(DcMotor.class, "LBmotor");
+        DcMotor BackRight  = hardwareMap.get(DcMotor.class, "RBmotor");
+        DcMotorEx Shoot    = hardwareMap.get(DcMotorEx.class, "outtake");
+        DcMotor Intake     = hardwareMap.get(DcMotor.class, "intake");
+        DcMotor Gate       = hardwareMap.get(DcMotor.class, "transfer");
+        Servo depollinator = hardwareMap.get(Servo.class, "depop");
+        VoltageSensor battery = hardwareMap.get(VoltageSensor.class, "Control Hub");
+
+        // 1 = red, 2 = blue (matches teleop pipeline numbering)
+        Limelight lime = new Limelight(hardwareMap, isBlue() ? 2 : 1);
+
+        for (DcMotor m : new DcMotor[]{FrontLeft, FrontRight, BackLeft, BackRight}) {
+            m.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+            m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        }
+        fns.set_motor_orientations_PIDF_and_zero_power_behavior(
+                FrontLeft, FrontRight, BackLeft, BackRight, Shoot, Intake, Gate);
+
+        double powerAdj = fns.adjust_power(battery.getVoltage(), telemetry);
+
+        telemetry.addLine("Ready. Preload loaded, gate closed.");
+        telemetry.addData("Alliance", isBlue() ? "BLUE" : "RED");
+        telemetry.update();
+
+        waitForStart();
+        if (isStopRequested()) return;
+
+        // Lock gate at its init position and tuck the depollinator
+        fns.zero_gate(Gate);
+        depollinator.setPosition(0.1);
+
+        // 1) Drive forward off the starting position
+        fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, DRIVE_POWER);
+        sleep(DRIVE_FWD_MS);
+        fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
+
+        // 2) Pre-spin the flywheel (no waiting) while we aim
+        fns.set_shooter_speed(fns.near_shot_shooter_rpm * PRESPIN_SCALE,
+                false, Shoot, telemetry, gamepad1);
+
+        // 3) Auto-aim at the target tag (rotation only, skip Y)
+        ftc_2025_functions.AimResultPair aim = fns.auto_aim(
+                isBlue(), true, FrontLeft, FrontRight, BackLeft, BackRight,
+                lime, telemetry, gamepad1);
+
+        if (opModeIsActive()) {
+            if (!aim.isSuccess()) {
+                telemetry.addLine("Aim failed - shooting anyway from current heading");
+                telemetry.update();
+            }
+
+            // 4) Set RPM from distance table and wait for the flywheel
+            double dist = fns.get_dist_safe(lime, true);
+            double rpm = fns.rpm_for_distance(dist);
+            telemetry.addData("Shot dist / rpm", "%.2f / %.0f", dist, rpm);
+            telemetry.update();
+
+            // 5) Shoot the preload
+            for (int i = 0; i < SHOT_CYCLES && opModeIsActive(); i++) {
+                fns.set_shooter_speed(rpm, true, Shoot, telemetry, gamepad1);
+                fns.make_near_shot(powerAdj, true, true, Intake, Gate);
+            }
+        }
+
+        // 6) Clean shutdown
+        Shoot.setVelocity(0);
+        Shoot.setPower(0);
+        Intake.setPower(0);
+        fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, 0);
+    }
 }
