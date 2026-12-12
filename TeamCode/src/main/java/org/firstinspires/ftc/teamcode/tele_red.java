@@ -77,6 +77,13 @@ public class tele_red extends LinearOpMode {
     private int pipeline=1;
     private boolean debugTelemetry = false;   // right stick button toggles driver/debug view
 
+    // Drive mode: A+B+X+Y together toggles field-centric / robot-centric
+    private boolean robotCentric = false;
+    static final long COMBO_WINDOW_MS = 120;   // how long a face button waits to see if it's part of the 4-button combo
+    private long pendA = 0, pendB = 0, pendX = 0, pendY = 0;   // 0 = nothing pending
+    private boolean comboLatch = false;        // true from combo until all four are released
+    private boolean fireA, fireB, fireX, fireY;
+
     private void mark(String action) {
         lastAction = action;
         lastActionAt = getRuntime();
@@ -143,7 +150,10 @@ public class tele_red extends LinearOpMode {
                 continue;
             }
 
-            if (gamepad1.bWasPressed()) cyclePipeline();
+            // Reads A/B/X/Y, detects the 4-button combo, and sets fireA/B/X/Y
+            pollFaceButtons(System.currentTimeMillis());
+
+            if (fireB) cyclePipeline();
             if (gamepad1.rightStickButtonWasPressed()) debugTelemetry = !debugTelemetry;
 
             updateLoopTiming();
@@ -171,9 +181,9 @@ public class tele_red extends LinearOpMode {
 
             follower.update();
 
-            if (gamepad1.yWasPressed()) {
+            if (fireY) {
                 if(depol){retractDepollinator(depollinator);depol=false;}else{pulseDepollinator(depollinator);depol=true;}
-            };
+            }
 
 
             if (!automatedDrive) driveManual();
@@ -187,7 +197,7 @@ public class tele_red extends LinearOpMode {
 
             if (gamepad1.leftBumperWasPressed()) toggleShooter(Shoot);
             if(gamepad1.dpadRightWasPressed())spit_shooter(Shoot);
-            if (gamepad1.xWasPressed() || manualZeroState == 1) zeroGate(Gate, Intake, gateEx, power_adj);
+            if (fireX || manualZeroState == 1) zeroGate(Gate, Intake, gateEx, power_adj);
 
             if (gamepad1.dpadDownWasPressed()) {
                 adjustShooterRpm(-50, "dpad-down");
@@ -195,7 +205,7 @@ public class tele_red extends LinearOpMode {
                 adjustShooterRpm(50, "dpad-up");
             }
 
-            if (gamepad1.aWasPressed() && manualZeroState == 0) autoShoot(
+            if (fireA && manualZeroState == 0) autoShoot(
                     Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
             if (gamepad1.dpadRightWasPressed()) startParkPath();
 
@@ -294,17 +304,68 @@ public class tele_red extends LinearOpMode {
     }
 
     // =====================================================================
+    // FACE BUTTONS (A/B/X/Y) + 4-BUTTON COMBO
+    // =====================================================================
+    /**
+     * Each face-button press waits COMBO_WINDOW_MS before it is allowed to fire, so that
+     * pressing A+B+X+Y together can be recognised as the drive-mode combo instead of
+     * triggering auto-shoot / pipeline cycle / gate zero / depollinator.
+     * Sets fireA/B/X/Y for this loop. Call exactly once per loop.
+     */
+    private void pollFaceButtons(long nowMs) {
+        fireA = fireB = fireX = fireY = false;
+
+        // Always consume the edge events every loop
+        if (gamepad1.aWasPressed()) pendA = nowMs;
+        if (gamepad1.bWasPressed()) pendB = nowMs;
+        if (gamepad1.xWasPressed()) pendX = nowMs;
+        if (gamepad1.yWasPressed()) pendY = nowMs;
+
+        boolean all = gamepad1.a && gamepad1.b && gamepad1.x && gamepad1.y;
+        boolean any = gamepad1.a || gamepad1.b || gamepad1.x || gamepad1.y;
+
+        if (all) {
+            if (!comboLatch) {
+                comboLatch = true;
+                toggleDriveMode();
+            }
+            pendA = pendB = pendX = pendY = 0;   // cancel anything waiting
+            return;
+        }
+
+        if (comboLatch) {
+            // swallow everything until all four buttons are released
+            pendA = pendB = pendX = pendY = 0;
+            if (!any) comboLatch = false;
+            return;
+        }
+
+        if (pendA != 0 && nowMs - pendA >= COMBO_WINDOW_MS) { fireA = true; pendA = 0; }
+        if (pendB != 0 && nowMs - pendB >= COMBO_WINDOW_MS) { fireB = true; pendB = 0; }
+        if (pendX != 0 && nowMs - pendX >= COMBO_WINDOW_MS) { fireX = true; pendX = 0; }
+        if (pendY != 0 && nowMs - pendY >= COMBO_WINDOW_MS) { fireY = true; pendY = 0; }
+    }
+
+    // =====================================================================
     // DRIVE
     // =====================================================================
     private void driveManual() {
+        // Robot-centric is field-centric with the heading forced to 0, so the
+        // stick inputs aren't rotated by the robot's pose.
+        double heading = robotCentric ? 0 : follower.pose().heading();
         DrivePowers powers = ManualDrive.fieldCentric(
                 gamepad1.left_stick_y,
                 gamepad1.left_stick_x,
                 gamepad1.right_stick_x,
-                follower.pose().heading()
+                heading
         );
         follower.manual(powers);
         follower.update();
+    }
+
+    private void toggleDriveMode() {
+        robotCentric = !robotCentric;
+        mark("A+B+X+Y drive mode: " + (robotCentric ? "ROBOT-centric" : "FIELD-centric"));
     }
 
     private void rezeroHeading() {
@@ -517,6 +578,7 @@ public class tele_red extends LinearOpMode {
         boolean canShoot = distValid && dist >= ftc_fns.min_shot_dist_m;
 
         telemetry.addLine("=== DRIVER (R-stick = debug) ===");
+        telemetry.addData("Drive mode (A+B+X+Y)", robotCentric ? "ROBOT-centric" : "FIELD-centric");
         telemetry.addData("Drive pwr FL FR BL BR", "%.2f / %.2f / %.2f / %.2f",
                 FrontLeft.getPower(), FrontRight.getPower(), BackLeft.getPower(), BackRight.getPower());
         telemetry.addData("Shoot / Intake / Gate pwr", "%.2f / %.2f / %.2f",
@@ -561,6 +623,7 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("gate_zeroed", "%b", gate_zeroed);
         telemetry.addData("automatedDrive / follower busy", "%b / %b", automatedDrive, follower.isBusy());
         telemetry.addData("depol", "%b", depol);
+        telemetry.addData("robotCentric", "%b", robotCentric);
         telemetry.addData("abort (Start+Back)", "%b", abort);
     }
 
