@@ -290,19 +290,13 @@ public class tele_red extends LinearOpMode {
     // DRIVE
     // =====================================================================
     private void driveManual() {
-//        follower.manual(
-//                -gamepad1.left_stick_y,
-//                -gamepad1.left_stick_x * 1.2,
-//                -gamepad1.right_stick_x
-//        );
-
         DrivePowers powers = ManualDrive.fieldCentric(
                 gamepad1.left_stick_y,
                 gamepad1.left_stick_x,
                 gamepad1.right_stick_x,
                 follower.pose().heading()
         );
-        ManualDrive.driveOrHold(follower, powers);
+        follower.manual(powers);
         follower.update();
     }
 
@@ -466,7 +460,7 @@ public class tele_red extends LinearOpMode {
 
         telemetry.addData("auto aim status: ", lastAimSuccess);
         telemetry.update();
-/*
+
         if (abortRequested) {
             mark("A shot cancelled by abort");
         } else if (aimed) {
@@ -491,7 +485,6 @@ public class tele_red extends LinearOpMode {
             mark("A aim FAILED");
             hideTelemetryUntil = System.currentTimeMillis() + 5000;
         }
- */
     }
 
     // =====================================================================
