@@ -54,13 +54,13 @@ public class tele_red extends LinearOpMode {
     static final double MANUAL_ZERO_MS = 1500;
     static final double MANUAL_ZERO_STALL_MS = 250;
     static final double MANUAL_ZERO_MAX_TRAVEL = 1.5;
+    static final boolean BLUE=false;
 
     private Follower follower;
     private  final PoseFactory p = PoseFactory.radians();
     public static Pose startPose;
     private boolean automatedDrive;
-    private long depolStart=0;
-    static final long DEPOL_SPINUP_TIME=3000;
+    private boolean depol=false;
 
     static final long TELEMETRY_INTERVAL_MS = 200;
     private long nextTelemetryMs = 0;
@@ -164,10 +164,10 @@ public class tele_red extends LinearOpMode {
 
             follower.update();
 
-            if (gamepad1.yWasPressed()) pulseDepollinator(depollinator);
-            if (depolStart != 0 && (System.currentTimeMillis() - depolStart) > DEPOL_SPINUP_TIME) {
-                retractDepollinator(depollinator);
-            }
+            if (gamepad1.yWasPressed()) {
+                if(depol){retractDepollinator(depollinator);depol=false;}else{pulseDepollinator(depollinator);depol=true;}
+            };
+
 
             if (!automatedDrive) driveManual();
 
@@ -266,7 +266,7 @@ public class tele_red extends LinearOpMode {
         gateToggleOpen = false;
         shoot_toggle = false;
         depollinator.setPosition(0.1);
-        depolStart = 0;
+        depol = false;
         ftc_fns.close_gate(Gate);
         abort = false;
         abortRequested = false;
@@ -274,7 +274,7 @@ public class tele_red extends LinearOpMode {
     }
 
     private void cyclePipeline() {
-        pipeline=(pipeline+1)%5;
+        pipeline=(pipeline+1)%3;
         if(pipeline==0)pipeline=1;
     }
 
@@ -327,13 +327,11 @@ public class tele_red extends LinearOpMode {
     // =====================================================================
     private void pulseDepollinator(Servo depollinator) {
         depollinator.setPosition(0.5);
-        depolStart = System.currentTimeMillis();
         mark("Y depollinator pulse");
     }
 
     private void retractDepollinator(Servo depollinator) {
         depollinator.setPosition(0.1);
-        depolStart = 0;
     }
 
     /** Right trigger: gate TOGGLE (press once = open, press again = close). Called every loop. */
@@ -437,8 +435,9 @@ public class tele_red extends LinearOpMode {
     }
     /** D-pad up / down: base shooter rpm +/- 50. */
     private void adjustShooterRpm(int delta, String button) {
-        ftc_fns.near_shot_shooter_rpm += delta;
+        ftc_fns.near_shot_shooter_rpm += delta;   // LB pre-spin speed
         ftc_fns.far_shot_shooter_rpm += delta;
+        ftc_fns.shot_rpm_trim += delta;           // auto-shot table offset
         mark(button + " rpm " + String.format("%+d", delta));
     }
 
@@ -458,10 +457,10 @@ public class tele_red extends LinearOpMode {
         gateToggleOpen = false;
 
         aimAttempts++;
-        ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
-                false, true, FrontLeft, FrontRight, BackLeft, BackRight,
-                lime, telemetry, gamepad1);
-        boolean aimed = result_pair.isSuccess();
+        /*ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
+                BLUE, true, FrontLeft, FrontRight, BackLeft, BackRight,
+                lime, telemetry, gamepad1);*/
+        boolean aimed = /*result_pair.isSuccess()*/true;
         lastAimSuccess = aimed;
 
         if (abortRequested) {
@@ -470,8 +469,7 @@ public class tele_red extends LinearOpMode {
             aimSuccesses++;
             double dist = ftc_fns.get_dist_safe(lime, true);
             telemetry.addData("Near shot aim succeeded - distance", dist);
-            double shotRpm = ftc_fns.near_shot_shooter_rpm * 0.7 * dist / Math.sqrt(Math.max(dist - 0.5, 0.25)) * SHOOTER_SCALE;
-            shotRpm = Math.min(shotRpm, ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE * 1.5);
+            double shotRpm = ftc_fns.rpm_for_distance(dist);   // table + trim, capped
             lastShotDist = dist;
             lastShotRpm = shotRpm;
             ftc_fns.set_shooter_speed(
@@ -513,14 +511,12 @@ public class tele_red extends LinearOpMode {
     }
 
     private void telemetryFlags(long nowMs) {
-        long depolLeft = (depolStart == 0) ? 0
-                : Math.max(0, DEPOL_SPINUP_TIME - (nowMs - depolStart));
         telemetry.addLine("=== FLAGS ===");
         telemetry.addData("shoot_toggle / RB held", "%b / %b", shoot_toggle, gamepad1.right_bumper);
         telemetry.addData("gateToggleOpen / zeroState", "%b / %d", gateToggleOpen, manualZeroState);
         telemetry.addData("gate_zeroed", "%b", gate_zeroed);
         telemetry.addData("automatedDrive / follower busy", "%b / %b", automatedDrive, follower.isBusy());
-        telemetry.addData("depol ms left", "%d", depolLeft);
+        telemetry.addData("depol", "%b", depol);
         telemetry.addData("abort (Start+Back)", "%b", abort);
     }
 
@@ -547,7 +543,8 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("Vel tps / rpm", "%.0f / %.0f", shootTps, ftc_fns.convert_tps_to_rpm(shootTps));
         telemetry.addData("Base rpm near / far", "%.0f / %.0f",
                 ftc_fns.near_shot_shooter_rpm, ftc_fns.far_shot_shooter_rpm);
-        telemetry.addData("Scale", "%.2f", SHOOTER_SCALE);
+        telemetry.addData("Scale (LB spin-up)", "%.2f", SHOOTER_SCALE);
+        telemetry.addData("Table trim / hard cap rpm", "%.0f / %.0f", ftc_fns.shot_rpm_trim, ftc_fns.shot_rpm_hard_cap);
         telemetry.addData("Near target tps / % of target", "%.0f / %.1f%%", nearTps, 100.0 * shootTps / nearTps);
         telemetry.addData("Spin-down threshold tps (80%)", "%.0f", nearTps * 0.8);
         telemetry.addData("Pwr / mode / dir", "%.2f / %s / %s", Shoot.getPower(), Shoot.getMode(), Shoot.getDirection());
@@ -580,10 +577,8 @@ public class tele_red extends LinearOpMode {
         telemetry.addLine("=== LIMELIGHT ===");
         LLResult llr = lime.getLatestResult();
         telemetry.addData("Pipeline", Map.of(
-                1, "red_near",
-                2, "blue_near",
-                3,"red_far",
-                4,"blue_far"
+                1, "red",
+                2, "blue"
         ).get(pipeline));
         telemetry.addData("Pipeline #:",pipeline);
         if (llr == null) {

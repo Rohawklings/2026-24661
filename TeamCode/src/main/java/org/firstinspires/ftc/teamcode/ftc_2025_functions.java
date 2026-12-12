@@ -32,12 +32,23 @@ public class ftc_2025_functions extends LinearOpMode {
     public long auton_time_to_leave_near_shot_area = 650;
 
     // Anti-hang limits
-    public double shooter_rpm_tolerance = 0.03;     // within 3% of target counts as "at speed"
+    public double shooter_rpm_tolerance = 0.0075;     // within 0.75% of target counts as "at speed"
     public long shooter_wait_timeout_ms = 2500;     // give up waiting for flywheel after this
     public long gate_move_timeout_ms = 1500;        // give up waiting for gate after this
     public long lime_read_timeout_ms = 300;         // give up on a limelight reading after this
     public long max_aim_ms = 6000;                  // total time cap for one auto_aim call
     public double gate_move_power = 0.7;            // gate never runs faster than this
+
+    // --------------- Shot table (near shots) --------------
+    // Reported distance -> flywheel rpm to COMMAND (the final number, so no SHOOTER_SCALE on top).
+    // "Reported distance" = what Limelight.getDistance() returns (meters), NOT a tape measure:
+    // calibrate against the Distance line in telemetry so any constant scale error cancels out.
+    // Rules: same length, distances strictly ascending. Below the first entry / above the last
+    // entry the rpm is held flat. These are SEEDED from the old formula; replace with measured values.
+    public double[] shot_table_dist_m = {2.25, 2.5, 2.75,  3.0,  3.5};
+    public double[] shot_table_rpm    = {2075, 2175,2200, 2225, 2200};
+    public double shot_rpm_trim = 0;         // D-pad up/down adds to this; applied on top of the table
+    public double shot_rpm_hard_cap = 3600;  // never command more than this, whatever the table + trim say
 
     // True when abort was requested (Start+Back) or the OpMode thread was interrupted (Stop)
     private boolean shouldStop() {
@@ -346,12 +357,12 @@ public class ftc_2025_functions extends LinearOpMode {
                     if (curr_x_diff < -x_tol) {
                         double power_boost = Math.min(
                                 Math.max(auto_aim_x_speed_booster * (-curr_x_diff/x_tol), 1), auto_aim_max_x_speed_booster);
-                        rotate_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, x_power * power_boost);
+                        rotate_counter_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, x_power * power_boost);
                         sleep(x_drive_time);
                     } else {
                         double power_boost = Math.min(
                                 Math.max(auto_aim_x_speed_booster * (curr_x_diff/x_tol), 1), auto_aim_max_x_speed_booster);
-                        rotate_counter_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, x_power * power_boost);
+                        rotate_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, x_power * power_boost);
                         sleep(x_drive_time);
                     }
 
@@ -468,6 +479,16 @@ public class ftc_2025_functions extends LinearOpMode {
         if (!aimed) {
             telemetry.addData("Auto Aim [FINAL CHECK]", "Failed... ");
             telemetry.addData("Fail Reason", fail_reason);
+            telemetry.addData("Aim Steps Taken", aim_steps_taken);
+            telemetry.addData("X Tries", x_tries);
+
+            telemetry.addData("Target X", target_x);
+            telemetry.addData("X Tolerance", x_tol);
+            telemetry.addData("Final X", final_x);
+
+            telemetry.addData("Target Y", target_y);
+            telemetry.addData("Y Tolerance", y_tol);
+            telemetry.addData("Final Y", final_y);
         } else {
             telemetry.addData("Auto Aim [FINAL CHECK]", "Success!");
         }
@@ -506,6 +527,35 @@ public class ftc_2025_functions extends LinearOpMode {
     }
 
     // Shoot functions
+
+    /**
+     * Flywheel rpm to command for a near shot at the given reported distance (meters).
+     * Linear interpolation between the rows of shot_table_dist_m / shot_table_rpm, held flat outside
+     * the table, then + shot_rpm_trim, then capped at shot_rpm_hard_cap.
+     */
+    public double rpm_for_distance(double dist_m) {
+        int n = shot_table_dist_m.length;
+        double rpm;
+        if (n == 0 || shot_table_rpm.length != n) {
+            rpm = near_shot_shooter_rpm;                  // broken table: fall back to the base rpm
+        } else if (dist_m <= shot_table_dist_m[0]) {
+            rpm = shot_table_rpm[0];
+        } else if (dist_m >= shot_table_dist_m[n - 1]) {
+            rpm = shot_table_rpm[n - 1];
+        } else {
+            rpm = shot_table_rpm[n - 1];
+            for (int i = 1; i < n; i++) {
+                if (dist_m <= shot_table_dist_m[i]) {
+                    double t = (dist_m - shot_table_dist_m[i - 1])
+                            / (shot_table_dist_m[i] - shot_table_dist_m[i - 1]);
+                    rpm = shot_table_rpm[i - 1] + t * (shot_table_rpm[i] - shot_table_rpm[i - 1]);
+                    break;
+                }
+            }
+        }
+        return Math.min(rpm + shot_rpm_trim, shot_rpm_hard_cap);
+    }
+
     public void set_shooter_speed(
             double rpm, boolean wait_till_reach_tgt_rpm, DcMotorEx Shoot, Telemetry telemetry, Gamepad gamepad1) {
         double tps = convert_rpm_to_tps(rpm);
