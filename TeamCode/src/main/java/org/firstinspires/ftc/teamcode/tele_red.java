@@ -34,6 +34,7 @@ public class tele_red extends LinearOpMode {
     public static volatile boolean abort = false;
     private volatile boolean abortRequested = false;
 
+    public double max_drive_power = 0.70001;
     static final double SHOOTER_SCALE = 0.95;
 
     static final double INTAKE_IDLE_POWER = 0.0;
@@ -437,7 +438,6 @@ public class tele_red extends LinearOpMode {
     /** D-pad up / down: base shooter rpm +/- 50. */
     private void adjustShooterRpm(int delta, String button) {
         ftc_fns.near_shot_shooter_rpm += delta;   // LB pre-spin speed
-        ftc_fns.far_shot_shooter_rpm += delta;
         ftc_fns.shot_rpm_trim += delta;           // auto-shot table offset
         mark(button + " rpm " + String.format("%+d", delta));
     }
@@ -546,8 +546,7 @@ public class tele_red extends LinearOpMode {
         double nearTps = ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE);
         telemetry.addLine("=== SHOOTER ===");
         telemetry.addData("Vel tps / rpm", "%.0f / %.0f", shootTps, ftc_fns.convert_tps_to_rpm(shootTps));
-        telemetry.addData("Base rpm near / far", "%.0f / %.0f",
-                ftc_fns.near_shot_shooter_rpm, ftc_fns.far_shot_shooter_rpm);
+        telemetry.addData("Base rpm near / far", "%.0f", ftc_fns.near_shot_shooter_rpm);
         telemetry.addData("Scale (LB spin-up)", "%.2f", SHOOTER_SCALE);
         telemetry.addData("Table trim / hard cap rpm", "%.0f / %.0f", ftc_fns.shot_rpm_trim, ftc_fns.shot_rpm_hard_cap);
         telemetry.addData("Near target tps / % of target", "%.0f / %.1f%%", nearTps, 100.0 * shootTps / nearTps);

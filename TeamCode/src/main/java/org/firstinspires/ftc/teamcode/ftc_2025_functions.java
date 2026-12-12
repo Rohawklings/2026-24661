@@ -20,10 +20,8 @@ public class ftc_2025_functions extends LinearOpMode {
     // Initialization
     public double init_gate_lift_pwr = -0.2;
     public int gate_up_position  = 250;
-    public double driving_wheel_power = 0.3;
 
     public double near_shot_shooter_rpm = 2500;
-    public double far_shot_shooter_rpm = 2400;
     public double shoot_trigger_intake_pwr = 1;
 
     // Movement
@@ -86,11 +84,6 @@ public class ftc_2025_functions extends LinearOpMode {
         FrontRight.setDirection(DcMotor.Direction.FORWARD);
         BackLeft.setDirection(DcMotor.Direction.REVERSE);
         BackRight.setDirection(DcMotor.Direction.FORWARD);
-
-        FrontLeft.setPower(driving_wheel_power);
-        FrontRight.setPower(driving_wheel_power);
-        BackLeft.setPower(driving_wheel_power);
-        BackRight.setPower(driving_wheel_power);
 
         Shoot.setDirection(DcMotorEx.Direction.FORWARD);
 
