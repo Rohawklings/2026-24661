@@ -44,10 +44,17 @@ public class ftc_2025_functions extends LinearOpMode {
     // calibrate against the Distance line in telemetry so any constant scale error cancels out.
     // Rules: same length, distances strictly ascending. Below the first entry / above the last
     // entry the rpm is held flat. These are SEEDED from the old formula; replace with measured values.
-    public double[] shot_table_dist_m = {2.25, 2.5, 2.75,  3.0,  3.5};
+    public double[] shot_table_dist_m = {2.25, 2.5, 2.75,  3.0,  3.5}; // (dist in meters, )
     public double[] shot_table_rpm    = {2075, 2175,2200, 2225, 2200};
     public double shot_rpm_trim = 0;         // D-pad up/down adds to this; applied on top of the table
     public double shot_rpm_hard_cap = 3600;  // never command more than this, whatever the table + trim say
+    public double min_shot_dist_m = 2.25;    // never shoot closer than this (meters, reported distance)
+
+    // Auto-aim distance scaling: correction power is multiplied by (dist / aim_ref_dist_m),
+    // clamped between min and max. Closer than the reference -> gentler to avoid overshoot.
+    public double aim_ref_dist_m = 3.0;
+    public double aim_min_correction_scale = 0.4;
+    public double aim_max_correction_scale = 2.0;
 
     // True when abort was requested (Start+Back) or the OpMode thread was interrupted (Stop)
     private boolean shouldStop() {
@@ -303,9 +310,10 @@ public class ftc_2025_functions extends LinearOpMode {
 
         telemetry.addLine("Auto_aim started");
         double auto_aim_x_speed_booster = 1;
-        double auto_aim_max_x_speed_booster = 1;
+        double auto_aim_max_x_speed_booster = 2.0;
         double auto_aim_y_speed_booster = 1;
-        double auto_aim_max_y_speed_booster = 1;
+        double auto_aim_max_y_speed_booster = 2.0;
+        double auto_aim_min_speed_booster = 0.3;
         int max_aim_steps = 40;
         int max_x_y_tries = 350;
 
@@ -314,7 +322,7 @@ public class ftc_2025_functions extends LinearOpMode {
         // Set targets and power/time needed for incremental adjustment
         double target_x = 0;
         double x_tol = 3.5; // This value has to be above 3 because post aim inertia drift is ~1-2 degrees
-        double x_power = 0.3;
+        double x_power = 0.2;
         long x_drive_time = 1;
 
         double target_y = -11.6;
@@ -351,18 +359,28 @@ public class ftc_2025_functions extends LinearOpMode {
                 }
                 double curr_x = limeReading.get(0);
                 double curr_x_diff = curr_x - target_x;
+
+                // Scale correction strength by distance to target (near = gentler, far = stronger).
+                double aim_dist = get_dist_safe(limelight, true);
+                if (aim_dist <= 0) aim_dist = aim_ref_dist_m;
+                double corr_scale = Math.max(aim_min_correction_scale,
+                        Math.min(aim_dist / aim_ref_dist_m, aim_max_correction_scale));
+                telemetry.addData("Aim distance / corr scale", "%.2f m / %.2f", aim_dist, corr_scale);
+
                 x_tries = 0;
                 while (Math.abs(curr_x_diff) > x_tol) {
                     if (curr_x_diff < -x_tol) {
                         double power_boost = Math.min(
-                                Math.max(auto_aim_x_speed_booster * (-curr_x_diff/x_tol), 1), auto_aim_max_x_speed_booster);
-                        rotate_counter_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, x_power * power_boost);
+                                Math.max(auto_aim_x_speed_booster * (-curr_x_diff/x_tol), auto_aim_min_speed_booster), auto_aim_max_x_speed_booster);
+                        rotate_counter_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, x_power * power_boost * corr_scale);
                         sleep(x_drive_time);
+                        stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, 0);
                     } else {
                         double power_boost = Math.min(
-                                Math.max(auto_aim_x_speed_booster * (curr_x_diff/x_tol), 1), auto_aim_max_x_speed_booster);
-                        rotate_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, x_power * power_boost);
+                                Math.max(auto_aim_x_speed_booster * (curr_x_diff/x_tol), auto_aim_min_speed_booster), auto_aim_max_x_speed_booster);
+                        rotate_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, x_power * power_boost * corr_scale);
                         sleep(x_drive_time);
+                        stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, 0);
                     }
 
                     limeReading = get_lime_reading(limelight, telemetry, false);
@@ -405,16 +423,16 @@ public class ftc_2025_functions extends LinearOpMode {
                     while (Math.abs(curr_y_diff) > y_tol) {
                         if (curr_y - target_y < -y_tol) {
                             double power_boost = Math.min(
-                                    Math.max(auto_aim_y_speed_booster * (-curr_y_diff/y_tol), 1), auto_aim_max_y_speed_booster);
+                                    Math.max(auto_aim_y_speed_booster * (-curr_y_diff/y_tol), auto_aim_min_speed_booster), auto_aim_max_y_speed_booster);
                             move_back(FrontLeft, FrontRight, BackLeft, BackRight,
-                                    y_power * power_boost);
+                                    y_power * power_boost * corr_scale);
 
                             sleep((long) (y_drive_time/power_boost));
                         } else {
                             double power_boost = Math.min(
-                                    Math.max(auto_aim_y_speed_booster * (curr_y_diff/y_tol), 1), auto_aim_max_y_speed_booster);
+                                    Math.max(auto_aim_y_speed_booster * (curr_y_diff/y_tol), auto_aim_min_speed_booster), auto_aim_max_y_speed_booster);
                             move_forward(FrontLeft, FrontRight, BackLeft, BackRight,
-                                    y_power * power_boost);
+                                    y_power * power_boost * corr_scale);
 
                             sleep((long) (y_drive_time/power_boost));
                         }

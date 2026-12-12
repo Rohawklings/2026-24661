@@ -75,6 +75,7 @@ public class tele_red extends LinearOpMode {
     private boolean lastAimSuccess = false;
     private double lastShotDist = 0, lastShotRpm = 0;
     private int pipeline=1;
+    private boolean debugTelemetry = false;   // right stick button toggles driver/debug view
 
     private void mark(String action) {
         lastAction = action;
@@ -143,6 +144,7 @@ public class tele_red extends LinearOpMode {
             }
 
             if (gamepad1.bWasPressed()) cyclePipeline();
+            if (gamepad1.rightStickButtonWasPressed()) debugTelemetry = !debugTelemetry;
 
             updateLoopTiming();
 
@@ -150,16 +152,20 @@ public class tele_red extends LinearOpMode {
             if (nowMs >= hideTelemetryUntil && nowMs >= nextTelemetryMs) {
                 nextTelemetryMs = nowMs + TELEMETRY_INTERVAL_MS;
 
-                telemetrySystem(ControlHub_VoltageSensor, curr_vol, power_adj);
-                telemetryEvents();
-                telemetryFlags(nowMs);
-                telemetryDrive(FrontLeft, FrontRight, BackLeft, BackRight);
-                telemetryShooter(Shoot);
-                telemetryIntake(Intake, intakeEx);
-                telemetryGate(Gate);
-                telemetryDepollinator(depollinator);
-                telemetryLimelight();
-                telemetryButtons();
+                if (debugTelemetry) {
+                    telemetrySystem(ControlHub_VoltageSensor, curr_vol, power_adj);
+                    telemetryEvents();
+                    telemetryFlags(nowMs);
+                    telemetryDrive(FrontLeft, FrontRight, BackLeft, BackRight);
+                    telemetryShooter(Shoot);
+                    telemetryIntake(Intake, intakeEx);
+                    telemetryGate(Gate);
+                    telemetryDepollinator(depollinator);
+                    telemetryLimelight();
+                    telemetryButtons();
+                } else {
+                    telemetryDriver(FrontLeft, FrontRight, BackLeft, BackRight, Shoot, Intake, Gate);
+                }
                 telemetry.update();
             }
 
@@ -278,6 +284,7 @@ public class tele_red extends LinearOpMode {
     private void cyclePipeline() {
         pipeline=(pipeline+1)%3;
         if(pipeline==0)pipeline=1;
+        lime.switchPipeline(pipeline);
     }
 
     private void updateLoopTiming() {
@@ -356,9 +363,15 @@ public class tele_red extends LinearOpMode {
         if (spitout_trigger > TRIGGER_DEADBAND) {
             desired = -spitout_trigger;
         } else if (intakeHeld) {
-            desired = (gateToggleOpen
-                    ? ftc_fns.shoot_trigger_intake_pwr
-                    : ftc_fns.ball_pickup_intake_pwr) * power_adj;
+            double dist = lime.getDistance();
+            boolean tooCloseToShoot = gateToggleOpen && dist > 0 && dist < ftc_fns.min_shot_dist_m;
+            if (tooCloseToShoot) {
+                desired = INTAKE_IDLE_POWER;   // refuse to feed a shot under the distance floor
+            } else {
+                desired = (gateToggleOpen
+                        ? ftc_fns.shoot_trigger_intake_pwr
+                        : ftc_fns.ball_pickup_intake_pwr) * power_adj;
+            }
         } else {
             desired = INTAKE_IDLE_POWER;
         }
@@ -467,6 +480,12 @@ public class tele_red extends LinearOpMode {
             aimSuccesses++;
             double dist = ftc_fns.get_dist_safe(lime, true);
             telemetry.addData("Near shot aim succeeded - distance", dist);
+            if (dist < ftc_fns.min_shot_dist_m) {
+                gateToggleOpen = false;
+                mark(String.format("A blocked: too close (%.2f m)", dist));
+                telemetry.update();
+                return;
+            }
             double shotRpm = ftc_fns.rpm_for_distance(dist);   // table + trim, capped
             lastShotDist = dist;
             lastShotRpm = shotRpm;
@@ -490,6 +509,32 @@ public class tele_red extends LinearOpMode {
     // =====================================================================
     // TELEMETRY SECTIONS
     // =====================================================================
+    /** Driver view: motor power, gamepad, shot readiness, limelight dist + shot rpm. */
+    private void telemetryDriver(DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight,
+                                 DcMotorEx Shoot, DcMotor Intake, DcMotor Gate) {
+        double dist = lime.getDistance();
+        boolean distValid = dist > 0;
+        boolean canShoot = distValid && dist >= ftc_fns.min_shot_dist_m;
+
+        telemetry.addLine("=== DRIVER (R-stick = debug) ===");
+        telemetry.addData("Drive pwr FL FR BL BR", "%.2f / %.2f / %.2f / %.2f",
+                FrontLeft.getPower(), FrontRight.getPower(), BackLeft.getPower(), BackRight.getPower());
+        telemetry.addData("Shoot / Intake / Gate pwr", "%.2f / %.2f / %.2f",
+                Shoot.getPower(), Intake.getPower(), Gate.getPower());
+        telemetry.addData("Sticks LX / LY / RX", "%.2f / %.2f / %.2f",
+                gamepad1.left_stick_x, gamepad1.left_stick_y, gamepad1.right_stick_x);
+        telemetry.addData("A B X Y / LB RB", "%b %b %b %b / %b %b",
+                gamepad1.a, gamepad1.b, gamepad1.x, gamepad1.y,
+                gamepad1.left_bumper, gamepad1.right_bumper);
+        telemetry.addData("Triggers L(spit) / R(gate)", "%.2f / %.2f",
+                gamepad1.left_trigger, gamepad1.right_trigger);
+        telemetry.addData("Dpad U D L R", "%b %b %b %b",
+                gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right);
+        telemetry.addData("Limelight dist (m)", distValid ? String.format("%.2f", dist) : "no tag");
+        telemetry.addData("Shot rpm @ dist", canShoot ? String.format("%.0f", ftc_fns.rpm_for_distance(dist)) : "--");
+        telemetry.addData("Can shoot at >= " + ftc_fns.min_shot_dist_m + " m", canShoot);
+    }
+
     private void telemetrySystem(VoltageSensor ControlHub_VoltageSensor, double curr_vol, double power_adj) {
         telemetry.addLine("=== SYSTEM ===");
         telemetry.addData("Loop ms / max / Hz", "%.1f / %.1f / %.0f",
@@ -506,6 +551,7 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("Aim ok / tries / last ok", "%d / %d / %b", aimSuccesses, aimAttempts, lastAimSuccess);
         telemetry.addData("Last A-shot dist / rpm cmd", "%.2f / %.0f", lastShotDist, lastShotRpm);
         telemetry.addData("Auto shots fired (A)", "%d", shotCount);
+
     }
 
     private void telemetryFlags(long nowMs) {
@@ -539,7 +585,7 @@ public class tele_red extends LinearOpMode {
         double nearTps = ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE);
         telemetry.addLine("=== SHOOTER ===");
         telemetry.addData("Vel tps / rpm", "%.0f / %.0f", shootTps, ftc_fns.convert_tps_to_rpm(shootTps));
-        telemetry.addData("Base rpm near / far", "%.0f", ftc_fns.near_shot_shooter_rpm);
+        telemetry.addData("Base rpm near (LB spin-up)", "%.0f", ftc_fns.near_shot_shooter_rpm);
         telemetry.addData("Scale (LB spin-up)", "%.2f", SHOOTER_SCALE);
         telemetry.addData("Table trim / hard cap rpm", "%.0f / %.0f", ftc_fns.shot_rpm_trim, ftc_fns.shot_rpm_hard_cap);
         telemetry.addData("Near target tps / % of target", "%.0f / %.1f%%", nearTps, 100.0 * shootTps / nearTps);
@@ -586,10 +632,13 @@ public class tele_red extends LinearOpMode {
             telemetry.addData("is_near_2 would say (ta > 0.6)", llr.getTa() > 0.6 ? "NEAR" : "FAR");
         }
         double limeDist = lime.getDistance();
+        boolean canShoot = limeDist > 0 && limeDist >= ftc_fns.min_shot_dist_m;
         telemetry.addData("Distance", "%.2f", limeDist);
-        telemetry.addData("Predicted A-shot rpm", limeDist > 0.5
-                ? String.format("%.0f", ftc_fns.near_shot_shooter_rpm * 0.7 * limeDist / Math.sqrt(Math.max(limeDist - 0.5, 0.25)) * SHOOTER_SCALE)
-                : "n/a (dist <= 0.5)");
+        telemetry.addData("Min shot dist (m)", "%.2f", ftc_fns.min_shot_dist_m);
+        telemetry.addData("Can shoot", "%b", canShoot);
+        telemetry.addData("Shot rpm @ distance", canShoot
+                ? String.format("%.0f", ftc_fns.rpm_for_distance(limeDist))
+                : "blocked / no tag");
     }
 
     private void telemetryButtons() {
