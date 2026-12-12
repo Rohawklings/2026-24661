@@ -188,7 +188,8 @@ public class tele_red extends LinearOpMode {
                 adjustShooterRpm(50, "dpad-up");
             }
 
-            if (gamepad1.aWasPressed() && manualZeroState == 0) autoShoot(Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
+            if (gamepad1.aWasPressed() && manualZeroState == 0) autoShoot(
+                    Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
             if (gamepad1.dpadRightWasPressed()) startParkPath();
 
             if (automatedDrive && (gamepad1.backWasPressed() || !follower.isBusy())) stopParkPath();
@@ -457,10 +458,10 @@ public class tele_red extends LinearOpMode {
         gateToggleOpen = false;
 
         aimAttempts++;
-        /*ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
+        ftc_2025_functions.AimResultPair result_pair = ftc_fns.auto_aim(
                 BLUE, true, FrontLeft, FrontRight, BackLeft, BackRight,
-                lime, telemetry, gamepad1);*/
-        boolean aimed = /*result_pair.isSuccess()*/true;
+                lime, telemetry, gamepad1);
+        boolean aimed = result_pair.isSuccess();
         lastAimSuccess = aimed;
 
         if (abortRequested) {
