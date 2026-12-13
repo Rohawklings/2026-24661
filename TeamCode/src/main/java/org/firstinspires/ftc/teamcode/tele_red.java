@@ -55,7 +55,7 @@ public class tele_red extends LinearOpMode {
     static final double MANUAL_ZERO_MS = 1500;
     static final double MANUAL_ZERO_STALL_MS = 250;
     static final double MANUAL_ZERO_MAX_TRAVEL = 1.5;
-    static final boolean BLUE=false;
+    static boolean BLUE=false;
 
     private Follower follower;
     private  final PoseFactory p = PoseFactory.radians();
@@ -80,10 +80,9 @@ public class tele_red extends LinearOpMode {
     // Drive mode: A+B+X+Y together toggles field-centric / robot-centric
     private boolean robotCentric = false;
     static final long COMBO_WINDOW_MS = 120;   // how long a face button waits to see if it's part of the 4-button combo
-<<<<<<< HEAD
-=======
+
     static final double STICK_SIGN = -1;       // -1 = inverted sticks, 1 = original
->>>>>>> e4f0682 (auto)
+
     private long pendA = 0, pendB = 0, pendX = 0, pendY = 0;   // 0 = nothing pending
     private boolean comboLatch = false;        // true from combo until all four are released
     private boolean fireA, fireB, fireX, fireY;
@@ -296,9 +295,8 @@ public class tele_red extends LinearOpMode {
     }
 
     private void cyclePipeline() {
-        pipeline=(pipeline+1)%3;
-        if(pipeline==0)pipeline=1;
-        lime.switchPipeline(pipeline);
+        BLUE=!BLUE;
+        lime.setAlliance(BLUE?1:2);
     }
 
     private void updateLoopTiming() {
@@ -358,15 +356,9 @@ public class tele_red extends LinearOpMode {
         // stick inputs aren't rotated by the robot's pose.
         double heading = robotCentric ? 0 : follower.pose().heading();
         DrivePowers powers = ManualDrive.fieldCentric(
-<<<<<<< HEAD
-                gamepad1.left_stick_y,
-                gamepad1.left_stick_x,
-                gamepad1.right_stick_x,
-=======
                 STICK_SIGN * gamepad1.left_stick_y,
                 STICK_SIGN * gamepad1.left_stick_x,
                 STICK_SIGN * gamepad1.right_stick_x,
->>>>>>> e4f0682 (auto)
                 heading
         );
         follower.manual(powers);
@@ -690,28 +682,25 @@ public class tele_red extends LinearOpMode {
     }
 
     private void telemetryLimelight() {
-        telemetry.addLine("=== LIMELIGHT ===");
-        LLResult llr = lime.getLatestResult();
-        telemetry.addData("Pipeline", Map.of(
-                1, "red",
-                2, "blue"
-        ).get(pipeline));
-        telemetry.addData("Pipeline #:",pipeline);
-        if (llr == null) {
-            telemetry.addData("Result", "null");
-        } else {
-            telemetry.addData("Valid", llr.isValid());
-            telemetry.addData("tx / ty / ta", "%.2f / %.2f / %.3f", llr.getTx(), llr.getTy(), llr.getTa());
-            telemetry.addData("is_near_2 would say (ta > 0.6)", llr.getTa() > 0.6 ? "NEAR" : "FAR");
-        }
-        double limeDist = lime.getDistance();
-        boolean canShoot = limeDist > 0 && limeDist >= ftc_fns.min_shot_dist_m;
-        telemetry.addData("Distance", "%.2f", limeDist);
-        telemetry.addData("Min shot dist (m)", "%.2f", ftc_fns.min_shot_dist_m);
-        telemetry.addData("Can shoot", "%b", canShoot);
-        telemetry.addData("Shot rpm @ distance", canShoot
-                ? String.format("%.0f", ftc_fns.rpm_for_distance(limeDist))
-                : "blocked / no tag");
+
+        telemetry.addLine("=== LIMELIGHT CLUSTER ===");
+        telemetry.addData("Alliance", BLUE?"blue":"red");
+        telemetry.addData("Cluster ID", lime.getTagID());
+        telemetry.addData("Tags detected", lime.getTagCount());
+
+        telemetry.addData("Bearing", "%.2f deg",
+                lime.getxFromTag());
+
+        telemetry.addData("Elevation", "%.2f deg",
+                lime.getyFromTag());
+
+        telemetry.addData("Distance", "%.3f m",
+                lime.getDistance());
+
+        telemetry.addData("Camera position",
+                java.util.Arrays.toString(lime.getTagPositionM()));
+
+        telemetry.addData("Target area", lime.getaFromTag());
     }
 
     private void telemetryButtons() {

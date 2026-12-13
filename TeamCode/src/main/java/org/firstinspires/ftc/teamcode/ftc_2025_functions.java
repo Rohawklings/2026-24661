@@ -213,11 +213,11 @@ public class ftc_2025_functions extends LinearOpMode {
         while (txs.size() < n_readings_needed
                 && System.currentTimeMillis() < deadline
                 && !shouldStop()) {
-            LLResult lime_result = limelight.getLatestResult();
-            if (lime_result != null && lime_result.isValid()) {
-                txs.add(lime_result.getTx());
-                tys.add(lime_result.getTy());
-                tas.add(lime_result.getTa());
+            double[] reading = limelight.getAimReading();
+            if (reading != null) {
+                txs.add(reading[0]);
+                tys.add(reading[1]);
+                tas.add(reading[2]);
             }
         }
 
