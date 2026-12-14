@@ -95,7 +95,7 @@ public class tele_red extends LinearOpMode {
     public Limelight lime;
     public Path parkingPath() {
         Pose currentPose = follower.pose();
-        Pose targetPose = new Pose(45.15, 85.64, Math.toRadians(90));
+        Pose targetPose = BLUE ? new Pose(132, 34, Math.toRadians(0)):new Pose(10, 108, Math.toRadians(0));
 
         return Paths.line(currentPose, targetPose)
                 .linear(currentPose.heading(), Math.toRadians(90), 0.8);
@@ -118,8 +118,7 @@ public class tele_red extends LinearOpMode {
         DcMotor Gate = hardwareMap.get(DcMotor.class, "transfer");
         Servo depollinator= hardwareMap.get(Servo.class, "depop");
         VoltageSensor ControlHub_VoltageSensor = hardwareMap.get(VoltageSensor.class, "Control Hub");
-        //1 is red_close, 2 is blue_close, 3 is red_far 4 is blue_far
-        lime = new Limelight( hardwareMap, pipeline) ;
+        lime = new Limelight( hardwareMap, 0) ;
 
         DcMotorEx gateEx = (DcMotorEx) Gate;
         DcMotorEx intakeEx = (DcMotorEx) Intake;
@@ -199,7 +198,7 @@ public class tele_red extends LinearOpMode {
             updateIntake(Intake, power_adj);
 
             if (gamepad1.leftBumperWasPressed()) toggleShooter(Shoot);
-            if(gamepad1.dpadRightWasPressed())spit_shooter(Shoot);
+            //if(gamepad1.dpadRightWasPressed())spit_shooter(Shoot);
             if (fireX || manualZeroState == 1) zeroGate(Gate, Intake, gateEx, power_adj);
 
             if (gamepad1.dpadDownWasPressed()) {

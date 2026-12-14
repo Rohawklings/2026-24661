@@ -44,11 +44,11 @@ public class ftc_2025_functions extends LinearOpMode {
     // calibrate against the Distance line in telemetry so any constant scale error cancels out.
     // Rules: same length, distances strictly ascending. Below the first entry / above the last
     // entry the rpm is held flat. These are SEEDED from the old formula; replace with measured values.
-    public double[] shot_table_dist_m = {2.25, 2.5, 2.75,  3.0,  3.5}; // (dist in meters, )
-    public double[] shot_table_rpm    = {2075, 2175,2200, 2225, 2200};
+    public double[] shot_table_dist_m = { 1.3,  1.35, 1.45,  1.55, 1.60}; // (dist in meters, )
+    public double[] shot_table_rpm    = {2950, 2325, 2175, 2225, 2230};
     public double shot_rpm_trim = 0;         // D-pad up/down adds to this; applied on top of the table
     public double shot_rpm_hard_cap = 3600;  // never command more than this, whatever the table + trim say
-    public double min_shot_dist_m = 2.25;    // never shoot closer than this (meters, reported distance)
+    public double min_shot_dist_m = 1.3;    // never shoot closer than this (meters, reported distance)
 
     // Auto-aim distance scaling: correction power is multiplied by (dist / aim_ref_dist_m),
     // clamped between min and max. Closer than the reference -> gentler to avoid overshoot.
@@ -322,7 +322,7 @@ public class ftc_2025_functions extends LinearOpMode {
         // Set targets and power/time needed for incremental adjustment
         double target_x = 0;
         double x_tol = 3.5; // This value has to be above 3 because post aim inertia drift is ~1-2 degrees
-        double x_power = 0.2;
+        double x_power = 0.4;
         long x_drive_time = 1;
 
         double target_y = -11.6;

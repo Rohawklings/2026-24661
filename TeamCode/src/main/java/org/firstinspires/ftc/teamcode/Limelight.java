@@ -21,7 +21,7 @@ public class Limelight {
     private final Set<Integer> wantedIds = new HashSet<>();
 
     // Script configuration
-    private int allianceCode = 0; // 0 = any, 1 = blue, 2 = red
+    private int allianceCode = 2; // 0 = any, 1 = blue, 2 = red
     private double cameraPitchDeg = 30.0;
 
     private int tagId = -1;
@@ -155,7 +155,7 @@ public class Limelight {
         }
 
         double rangeInches = output[2];
-        double bearingDeg = output[3];
+        double bearingDeg = -output[3];
         double heightInches = output[4];
         double elevationDeg = output[5];
 
