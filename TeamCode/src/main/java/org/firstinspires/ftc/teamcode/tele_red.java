@@ -63,6 +63,12 @@ public class tele_red extends LinearOpMode {
     private boolean automatedDrive;
     private boolean depol=false;
 
+    // Field-centric reversal: true = heading offset by 180 deg. Toggle with left stick button.
+    private boolean reversedField = false;
+
+    // Heading the robot had at start. Captured once when the opmode starts; field-forward = this direction.
+    private double fieldForwardOffset = 0;
+
     static final long TELEMETRY_INTERVAL_MS = 200;
     private long nextTelemetryMs = 0;
     private ElapsedTime loopTimer = new ElapsedTime();
@@ -132,6 +138,12 @@ public class tele_red extends LinearOpMode {
         waitForStart();
 
         lockGateAtStart(Gate, depollinator);
+
+        // Whatever way the robot is facing right now becomes field-forward. Captured once, never reset.
+        follower.update();
+        fieldForwardOffset = follower.pose().heading();
+        mark("field-forward locked to start heading");
+
         Thread watchdog = startWatchdog();
 
         loopTimer.reset();
@@ -143,6 +155,12 @@ public class tele_red extends LinearOpMode {
             }
 
             if (gamepad1.bWasPressed()) cyclePipeline();
+
+            // Left stick button: toggle reversed field-centric
+            if (gamepad1.leftStickButtonWasPressed()) {
+                reversedField = !reversedField;
+                mark("field-centric " + (reversedField ? "REVERSED" : "normal"));
+            }
 
             updateLoopTiming();
 
@@ -172,7 +190,8 @@ public class tele_red extends LinearOpMode {
 
             if (!automatedDrive) driveManual();
 
-            if (gamepad1.dpad_left) rezeroHeading();
+            // Heading re-zero disabled: field-forward is locked to the start heading and never reset.
+            // if (gamepad1.dpad_left) rezeroHeading();
 
             spitout_trigger = gamepad1.left_trigger;
             shoot_trigger = gamepad1.right_trigger;
@@ -290,11 +309,15 @@ public class tele_red extends LinearOpMode {
     // DRIVE
     // =====================================================================
     private void driveManual() {
+        // Heading relative to the start direction (start direction = field-forward).
+        // Optional 180 degree flip if reversedField is toggled on.
+        double heading = follower.pose().heading() - fieldForwardOffset + (reversedField ? Math.PI : 0);
+
         DrivePowers powers = ManualDrive.fieldCentric(
                 gamepad1.left_stick_y,
                 gamepad1.left_stick_x,
                 gamepad1.right_stick_x,
-                follower.pose().heading()
+                heading
         );
         follower.manual(powers);
         follower.update();
@@ -515,6 +538,7 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("gate_zeroed", "%b", gate_zeroed);
         telemetry.addData("automatedDrive / follower busy", "%b / %b", automatedDrive, follower.isBusy());
         telemetry.addData("depol", "%b", depol);
+        telemetry.addData("reversedField (LS button)", "%b", reversedField);
         telemetry.addData("abort (Start+Back)", "%b", abort);
     }
 
@@ -525,8 +549,8 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("Heading deg / rad", "%.1f / %.3f", Math.toDegrees(pose.heading()), pose.heading());
         telemetry.addData("Sticks LX / LY / RX", "%.2f / %.2f / %.2f",
                 gamepad1.left_stick_x, gamepad1.left_stick_y, gamepad1.right_stick_x);
-        telemetry.addData("Cmd fwd / strafe / turn", "%.2f / %.2f / %.2f",
-                -gamepad1.left_stick_y, -gamepad1.left_stick_x * 1.2, -gamepad1.right_stick_x);
+        telemetry.addData("Field-centric heading used (deg)", "%.1f",
+                Math.toDegrees(pose.heading() - fieldForwardOffset + (reversedField ? Math.PI : 0)));
         telemetry.addData("Pwr FL/FR/BL/BR", "%.2f / %.2f / %.2f / %.2f",
                 FrontLeft.getPower(), FrontRight.getPower(), BackLeft.getPower(), BackRight.getPower());
         telemetry.addData("Pos FL/FR/BL/BR", "%d / %d / %d / %d",
@@ -539,7 +563,7 @@ public class tele_red extends LinearOpMode {
         double nearTps = ftc_fns.convert_rpm_to_tps(ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE);
         telemetry.addLine("=== SHOOTER ===");
         telemetry.addData("Vel tps / rpm", "%.0f / %.0f", shootTps, ftc_fns.convert_tps_to_rpm(shootTps));
-        telemetry.addData("Base rpm near / far", "%.0f", ftc_fns.near_shot_shooter_rpm);
+        telemetry.addData("Base rpm near", "%.0f", ftc_fns.near_shot_shooter_rpm);
         telemetry.addData("Scale (LB spin-up)", "%.2f", SHOOTER_SCALE);
         telemetry.addData("Table trim / hard cap rpm", "%.0f / %.0f", ftc_fns.shot_rpm_trim, ftc_fns.shot_rpm_hard_cap);
         telemetry.addData("Near target tps / % of target", "%.0f / %.1f%%", nearTps, 100.0 * shootTps / nearTps);
