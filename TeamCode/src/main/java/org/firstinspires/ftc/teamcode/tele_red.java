@@ -55,6 +55,7 @@ public class tele_red extends LinearOpMode {
     static final double MANUAL_ZERO_MS = 1500;
     static final double MANUAL_ZERO_STALL_MS = 250;
     static final double MANUAL_ZERO_MAX_TRAVEL = 1.5;
+    static final long GATE_MOVE_TIMEOUT_MS = 1500;
     static final boolean BLUE=false;
 
     private Follower follower;
@@ -68,6 +69,19 @@ public class tele_red extends LinearOpMode {
 
     // Heading the robot had at start. Captured once when the opmode starts; field-forward = this direction.
     private double fieldForwardOffset = 0;
+
+    // Robot-centric drive: toggled by pressing X+Y+A+B all at once. false = field-centric.
+    private boolean botCentric = false;
+
+    // Drive stick direction: -1 = inverted (current), 1 = original direction.
+    static final double STICK_SIGN = -1;
+
+    // X/Y/A/B chord handling. Each press is held for CHORD_WINDOW_MS before its action fires, so
+    // pressing all four together never triggers the individual actions.
+    static final int FACE_X = 0, FACE_Y = 1, FACE_A = 2, FACE_B = 3;
+    static final long CHORD_WINDOW_MS = 80;
+    private final long[] facePending = {-1, -1, -1, -1};
+    private boolean chordLatched = false;
 
     static final long TELEMETRY_INTERVAL_MS = 200;
     private long nextTelemetryMs = 0;
@@ -137,7 +151,8 @@ public class tele_red extends LinearOpMode {
         initFollower();
         waitForStart();
 
-        lockGateAtStart(Gate, depollinator);
+        // Home against the hard stop (zero), then go up to the open position and back down to closed.
+        homeGate(Gate, Intake, gateEx, depollinator, power_adj);
 
         // Whatever way the robot is facing right now becomes field-forward. Captured once, never reset.
         follower.update();
@@ -154,7 +169,23 @@ public class tele_red extends LinearOpMode {
                 continue;
             }
 
-            if (gamepad1.bWasPressed()) cyclePipeline();
+            // ---- X+Y+A+B chord: toggle robot-centric / field-centric and do nothing else ----
+            long faceNow = System.currentTimeMillis();
+            if (gamepad1.xWasPressed()) facePending[FACE_X] = faceNow;
+            if (gamepad1.yWasPressed()) facePending[FACE_Y] = faceNow;
+            if (gamepad1.aWasPressed()) facePending[FACE_A] = faceNow;
+            if (gamepad1.bWasPressed()) facePending[FACE_B] = faceNow;
+            boolean allFaceDown = gamepad1.x && gamepad1.y && gamepad1.a && gamepad1.b;
+            boolean anyFaceDown = gamepad1.x || gamepad1.y || gamepad1.a || gamepad1.b;
+            if (allFaceDown && !chordLatched) {
+                chordLatched = true;
+                Arrays.fill(facePending, -1);
+                botCentric = !botCentric;
+                mark("drive mode: " + (botCentric ? "ROBOT-centric" : "FIELD-centric"));
+            }
+            if (!anyFaceDown) chordLatched = false;
+
+            if (faceReady(FACE_B, faceNow)) cyclePipeline();
 
             // Left stick button: toggle reversed field-centric
             if (gamepad1.leftStickButtonWasPressed()) {
@@ -183,7 +214,7 @@ public class tele_red extends LinearOpMode {
 
             follower.update();
 
-            if (gamepad1.yWasPressed()) {
+            if (faceReady(FACE_Y, faceNow)) {
                 if(depol){retractDepollinator(depollinator);depol=false;}else{pulseDepollinator(depollinator);depol=true;}
             };
 
@@ -200,7 +231,7 @@ public class tele_red extends LinearOpMode {
 
             if (gamepad1.leftBumperWasPressed()) toggleShooter(Shoot);
             if(gamepad1.dpadRightWasPressed())spit_shooter(Shoot);
-            if (gamepad1.xWasPressed() || manualZeroState == 1) zeroGate(Gate, Intake, gateEx, power_adj);
+            if (faceReady(FACE_X, faceNow) || manualZeroState == 1) zeroGate(Gate, Intake, gateEx, power_adj);
 
             if (gamepad1.dpadDownWasPressed()) {
                 adjustShooterRpm(-50, "dpad-down");
@@ -208,7 +239,7 @@ public class tele_red extends LinearOpMode {
                 adjustShooterRpm(50, "dpad-up");
             }
 
-            if (gamepad1.aWasPressed() && manualZeroState == 0) autoShoot(
+            if (faceReady(FACE_A, faceNow) && manualZeroState == 0) autoShoot(
                     Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
             if (gamepad1.dpadRightWasPressed()) startParkPath();
 
@@ -245,15 +276,49 @@ public class tele_red extends LinearOpMode {
         follower.update();
     }
 
-    /** Lock the gate in its initialization position the moment the opmode runs:
-     *  the current physical position becomes 0 and the gate is held there (RUN_TO_POSITION). */
-    private void lockGateAtStart(DcMotor Gate, Servo depollinator) {
+    /** Homes the gate against its hard stop (same stall logic as the X re-zero), zeroes there,
+     *  then drives to the set positions: open (gate_up_position), then closed (0). */
+    private void homeGate(DcMotor Gate, DcMotor Intake, DcMotorEx gateEx, Servo depollinator, double power_adj) {
+        depollinator.setPosition(0.1);
+        Intake.setPower(0);
+
+        // --- 1. Drive into the hard stop until stall / travel limit / timeout ---
+        Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        Gate.setDirection(DcMotor.Direction.FORWARD);
+        Gate.setPower(ftc_fns.init_gate_lift_pwr * power_adj);
+
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && !isStopRequested()) {
+            boolean stalled = t.milliseconds() > MANUAL_ZERO_STALL_MS && Math.abs(gateEx.getVelocity()) < 10;
+            boolean overTravel = Gate.getCurrentPosition() < -(int) (ftc_fns.gate_up_position * MANUAL_ZERO_MAX_TRAVEL);
+            boolean timedOut = t.milliseconds() >= MANUAL_ZERO_MS;
+            if (stalled || overTravel || timedOut) break;
+        }
+        Gate.setPower(0);
+
+        // --- 2. Hard stop = position 0 ---
         ftc_fns.zero_gate(Gate);
         gate_zeroed = true;
-        gateToggleOpen = false;
-        mark("gate locked at init position");
 
-        depollinator.setPosition(0.1);
+        // --- 3. Go UP to the set open position ---
+        ftc_fns.lift_gate(false, Gate, Intake);
+        waitForGate(Gate);
+
+        // --- 4. Go back DOWN to the set closed position ---
+        ftc_fns.close_gate(Gate);
+        waitForGate(Gate);
+
+        gateToggleOpen = false;
+        mark("gate homed: hard stop -> open -> closed");
+    }
+
+    /** Waits for a RUN_TO_POSITION gate move to finish (or time out). */
+    private void waitForGate(DcMotor Gate) {
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && Gate.isBusy() && t.milliseconds() < GATE_MOVE_TIMEOUT_MS) {
+            // wait for RUN_TO_POSITION to finish
+        }
     }
 
     /** Own thread so Start+Back still works while the main loop is blocked inside auto_aim() etc. */
@@ -308,16 +373,28 @@ public class tele_red extends LinearOpMode {
     // =====================================================================
     // DRIVE
     // =====================================================================
-    private void driveManual() {
+    /** True once the face-button press has waited out the chord window (and no chord is active). */
+    private boolean faceReady(int i, long now) {
+        if (facePending[i] < 0) return false;
+        if (chordLatched) { facePending[i] = -1; return false; }
+        if (now - facePending[i] >= CHORD_WINDOW_MS) { facePending[i] = -1; return true; }
+        return false;
+    }
+
+    /** Heading fed to the drive math. Robot-centric = 0 (no rotation of the stick inputs). */
+    private double driveHeading() {
+        if (botCentric) return 0;
         // Heading relative to the start direction (start direction = field-forward).
         // Optional 180 degree flip if reversedField is toggled on.
-        double heading = follower.pose().heading() - fieldForwardOffset + (reversedField ? Math.PI : 0);
+        return follower.pose().heading() - fieldForwardOffset + (reversedField ? Math.PI : 0);
+    }
 
+    private void driveManual() {
         DrivePowers powers = ManualDrive.fieldCentric(
-                gamepad1.left_stick_y,
-                gamepad1.left_stick_x,
-                gamepad1.right_stick_x,
-                heading
+                STICK_SIGN * gamepad1.left_stick_y,
+                STICK_SIGN * gamepad1.left_stick_x,
+                STICK_SIGN * gamepad1.right_stick_x,
+                driveHeading()
         );
         follower.manual(powers);
         follower.update();
@@ -469,7 +546,7 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("Near Shot 1:", near_shot);
 
         // Make sure the gate starts closed; the toggle state follows the gate.
-        if (Gate.getCurrentPosition()>100 || gateToggleOpen) {
+        if (Gate.getCurrentPosition() > (ftc_fns.gate_closed_position + ftc_fns.gate_up_position) / 2 || gateToggleOpen) {
             ftc_fns.close_gate(Gate);
         }
         gateToggleOpen = false;
@@ -539,6 +616,7 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("automatedDrive / follower busy", "%b / %b", automatedDrive, follower.isBusy());
         telemetry.addData("depol", "%b", depol);
         telemetry.addData("reversedField (LS button)", "%b", reversedField);
+        telemetry.addData("botCentric (X+Y+A+B)", "%b", botCentric);
         telemetry.addData("abort (Start+Back)", "%b", abort);
     }
 
@@ -549,8 +627,7 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("Heading deg / rad", "%.1f / %.3f", Math.toDegrees(pose.heading()), pose.heading());
         telemetry.addData("Sticks LX / LY / RX", "%.2f / %.2f / %.2f",
                 gamepad1.left_stick_x, gamepad1.left_stick_y, gamepad1.right_stick_x);
-        telemetry.addData("Field-centric heading used (deg)", "%.1f",
-                Math.toDegrees(pose.heading() - fieldForwardOffset + (reversedField ? Math.PI : 0)));
+        telemetry.addData("Drive heading used (deg)", "%.1f", Math.toDegrees(driveHeading()));
         telemetry.addData("Pwr FL/FR/BL/BR", "%.2f / %.2f / %.2f / %.2f",
                 FrontLeft.getPower(), FrontRight.getPower(), BackLeft.getPower(), BackRight.getPower());
         telemetry.addData("Pos FL/FR/BL/BR", "%d / %d / %d / %d",
@@ -585,7 +662,8 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("Pos / target / error", "%d / %d / %d", gatePos, gateTgt, gateTgt - gatePos);
         telemetry.addData("Pwr / mode / dir / busy", "%.2f / %s / %s / %b",
                 Gate.getPower(), Gate.getMode(), Gate.getDirection(), Gate.isBusy());
-        telemetry.addData("gate open (pos>100)", "%b", gatePos > 100);
+        telemetry.addData("gate open (past midpoint)", "%b",
+                gatePos > (ftc_fns.gate_closed_position + ftc_fns.gate_up_position) / 2);
         telemetry.addData("gate_up_position / move pwr", "%d / %.2f",
                 ftc_fns.gate_up_position, ftc_fns.gate_move_power);
     }
