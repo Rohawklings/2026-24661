@@ -13,15 +13,28 @@ public abstract class auto_base extends LinearOpMode {
     ftc_2025_functions fns = new ftc_2025_functions();
 
     // ---- Tunables ----
+    static final double DEPOL_EXTENDED  = 0.5;   // same as teleop Y pulse
+    static final double DEPOL_RETRACTED = 0.1;   // same as teleop retract
+    static final long   DEPOL_EXTEND_MS = 500;   // time for the servo to extend and do its job
+    static final long   DEPOL_BACK_MS   = 300;   // how far to back away
+    static final long   DEPOL_LIFT_MS   = 300;   // time for the servo to retract
+    static final long   DEPOL_FWD_MS    = 300;   // how far forward before intaking
     static final double DRIVE_POWER      = 0.4;
     static final long   DRIVE_FWD_MS     = 1500;   // tune: how far "forward for a bit" goes
     static final double PRESPIN_SCALE    = 0.95;  // same idea as teleop SHOOTER_SCALE
     static final int    SHOT_CYCLES      = 1;     // raise to 3 if one feed cycle doesn't clear the preload
-    static final long   SETTLE_MS        = 150;   // let the bot stop rocking before aiming
+    static final long SETTLE_MS = 150;   // let the bot stop rocking before aiming
     static final long ROTATE_MS  = 1000;
     static final long DRIVE_DEPOL_MS=100;
     static final long INTAKE_TIME=1000;
     static final long REROTATE_MS=500;
+
+    // ---- Park tunables ----
+    static final boolean PARK_TURN_CLOCKWISE = false;  // flip if the bot turns the wrong way
+    static final double  PARK_TURN_POWER     = 0.4;
+    static final long    PARK_TURN_MS        = 700;    // tune: time to turn ~90 degrees
+    static final double  PARK_POWER          = 0.4;
+    static final long    PARK_STRAFE_MS      = 1200;   // tune: how far right to strafe
 
     private Follower follower;
 
@@ -108,6 +121,20 @@ public abstract class auto_base extends LinearOpMode {
             sleep(DRIVE_DEPOL_MS);
             //fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
             //depol
+            // extend the depollinator and hold so it can knock the balls loose
+            depollinator.setPosition(DEPOL_EXTENDED);
+            sleep(DEPOL_EXTEND_MS);
+            // back away from the depollinator
+            fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, -DRIVE_POWER);
+            sleep(DEPOL_BACK_MS);
+            fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
+            // lift the depollinator back up
+            depollinator.setPosition(DEPOL_RETRACTED);
+            sleep(DEPOL_LIFT_MS);
+            // go forward a bit, then the existing intake block below picks the balls up
+            fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, DRIVE_POWER);
+            sleep(DEPOL_FWD_MS);
+            fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
             //intake
             Intake.setPower(1*powerAdj);
             sleep(INTAKE_TIME);
@@ -131,6 +158,22 @@ public abstract class auto_base extends LinearOpMode {
                 fns.set_shooter_speed(rpm, true, Shoot, telemetry, gamepad1);
                 fns.make_near_shot(powerAdj, true, true, Intake, Gate);
             }
+
+            // 7) Park: spin the shooter down, turn to ~90 degrees, then strafe right into the park zone
+            Shoot.setVelocity(0);
+            Shoot.setPower(0);
+
+            if (PARK_TURN_CLOCKWISE) {
+                fns.rotate_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, PARK_TURN_POWER);
+            } else {
+                fns.rotate_counter_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, PARK_TURN_POWER);
+            }
+            sleep(PARK_TURN_MS);
+            fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
+
+            fns.strafe_right(FrontLeft, FrontRight, BackLeft, BackRight, PARK_POWER);
+            sleep(PARK_STRAFE_MS);
+            fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, 0);
         }
 
         // 6) Clean shutdown
