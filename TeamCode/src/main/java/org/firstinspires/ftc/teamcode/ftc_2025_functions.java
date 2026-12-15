@@ -19,7 +19,8 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Initialization
     public double init_gate_lift_pwr = -0.2;
-    public int gate_up_position  = 250;
+    public int gate_closed_position = 150;    // resting closed position, a bit above the hard stop (0)
+    public int gate_up_position  = 320;      // open position
 
     public double near_shot_shooter_rpm = 2500;
     public double shoot_trigger_intake_pwr = 1;
@@ -110,8 +111,8 @@ public class ftc_2025_functions extends LinearOpMode {
         Shoot.setVelocityPIDFCoefficients(pidf_p, 0, 0, pidf_f);
     }
 
-    // gate function (position-controlled only: gate moves between 0 = closed and
-    // gate_up_position = open, it never free-spins)
+    // gate function (position-controlled only: gate moves between gate_closed_position and
+    // gate_up_position (open), it never free-spins). Position 0 is the hard stop used for homing.
     public void lift_gate(boolean wait_till_completion, DcMotor Gate, DcMotor Intake) {
         Gate.setTargetPosition(gate_up_position);
         Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
@@ -134,13 +135,13 @@ public class ftc_2025_functions extends LinearOpMode {
         return !gate_not_at_up_position(Gate);
     }
     public void close_gate(DcMotor Gate) {
-        Gate.setTargetPosition(0);
+        Gate.setTargetPosition(gate_closed_position);
         Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
         Gate.setPower(gate_move_power);
     }
     public void zero_gate(DcMotor Gate) {
-        Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        Gate.setTargetPosition(0);
+        Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // this spot = 0
+        Gate.setTargetPosition(gate_closed_position);           // then hold at the closed position
         Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
         Gate.setPower(gate_move_power);
     }
