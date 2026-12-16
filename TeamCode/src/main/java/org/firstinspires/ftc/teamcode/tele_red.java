@@ -54,7 +54,7 @@ public class tele_red extends LinearOpMode {
     static final double MANUAL_ZERO_STALL_MS = 250;
     static final double MANUAL_ZERO_MAX_TRAVEL = 1.5;
     static final long GATE_MOVE_TIMEOUT_MS = 1500;
-    static boolean BLUE=false;
+    public boolean BLUE=false;
 
     private Follower follower;
     private  final PoseFactory p = PoseFactory.radians();
@@ -135,8 +135,8 @@ public class tele_red extends LinearOpMode {
         VoltageSensor ControlHub_VoltageSensor = hardwareMap.get(VoltageSensor.class, "Control Hub");
         //1 is red_close, 2 is blue_close, 3 is red_far 4 is blue_far
         BLUE = false;   // keep in sync with the starting pipeline on every run
-        lime = new Limelight( hardwareMap, pipeline) ;
-
+        lime = new Limelight( hardwareMap, 0) ;
+        lime.setAlliance(2);
         DcMotorEx gateEx = (DcMotorEx) Gate;
         DcMotorEx intakeEx = (DcMotorEx) Intake;
 
