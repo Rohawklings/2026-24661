@@ -3,7 +3,6 @@ package org.firstinspires.ftc.teamcode;
 import com.pedropathing.api.Paths;
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.paths.Path;
-import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
@@ -24,7 +23,6 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
 
 @TeleOp(name = "2025-retrofit", group = "TeleOp")
@@ -56,13 +54,20 @@ public class tele_red extends LinearOpMode {
     static final double MANUAL_ZERO_STALL_MS = 250;
     static final double MANUAL_ZERO_MAX_TRAVEL = 1.5;
     static final long GATE_MOVE_TIMEOUT_MS = 1500;
-    static final boolean BLUE=false;
+    static boolean BLUE=false;
 
     private Follower follower;
     private  final PoseFactory p = PoseFactory.radians();
     public static Pose startPose;
     private boolean automatedDrive;
     private boolean depol=false;
+
+    // Position hold: with the sticks released, odometry holds the spot and pushes back if bumped.
+    private boolean positionHold = true;   // right stick button toggles
+    private boolean holding = false;
+    static final double STICK_DEADBAND = 0.05;
+    static final double HOLD_SETTLE_MS = 250;   // coast time after letting go before the spot is saved
+    private ElapsedTime stickIdleTimer = new ElapsedTime();
 
     // Field-centric reversal: true = heading offset by 180 deg. Toggle with left stick button.
     private boolean reversedField = false;
@@ -129,8 +134,9 @@ public class tele_red extends LinearOpMode {
         Servo depollinator2 = hardwareMap.get(Servo.class, "depop2");
         VoltageSensor ControlHub_VoltageSensor = hardwareMap.get(VoltageSensor.class, "Control Hub");
         //1 is red_close, 2 is blue_close, 3 is red_far 4 is blue_far
-        lime = new Limelight( hardwareMap, 0) ;
-        lime.setAlliance(2);
+        BLUE = false;   // keep in sync with the starting pipeline on every run
+        lime = new Limelight( hardwareMap, pipeline) ;
+
         DcMotorEx gateEx = (DcMotorEx) Gate;
         DcMotorEx intakeEx = (DcMotorEx) Intake;
 
@@ -220,7 +226,11 @@ public class tele_red extends LinearOpMode {
             };
 
 
-            if (!automatedDrive) driveManual();
+            if (gamepad1.rightStickButtonWasPressed()) {
+                positionHold = !positionHold;
+                mark("position hold " + (positionHold ? "ON" : "OFF"));
+            }
+            if (!automatedDrive) driveOrHold();
 
             // Heading re-zero disabled: field-forward is locked to the start heading and never reset.
             // if (gamepad1.dpad_left) rezeroHeading();
@@ -231,7 +241,11 @@ public class tele_red extends LinearOpMode {
             updateIntake(Intake, power_adj);
 
             if (gamepad1.leftBumperWasPressed()) toggleShooter(Shoot);
-            if(gamepad1.dpadRightWasPressed())spit_shooter(Shoot);
+            if(gamepad1.dpadRightWasPressed()) {
+                releaseHold();
+                spit_shooter(Shoot);
+                stickIdleTimer.reset();
+            }
             if (faceReady(FACE_X, faceNow) || manualZeroState == 1) zeroGate(Gate, Intake, gateEx, power_adj);
 
             if (gamepad1.dpadDownWasPressed()) {
@@ -240,8 +254,11 @@ public class tele_red extends LinearOpMode {
                 adjustShooterRpm(50, "dpad-up");
             }
 
-            if (faceReady(FACE_A, faceNow) && manualZeroState == 0) autoShoot(
-                    Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
+            if (faceReady(FACE_A, faceNow) && manualZeroState == 0) {
+                releaseHold();   // otherwise the hold would undo the auto-aim turn
+                autoShoot(Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
+                stickIdleTimer.reset();   // let the aim turn settle, then hold the NEW heading
+            }
             if (gamepad1.dpadRightWasPressed()) startParkPath();
 
             if (automatedDrive && (gamepad1.backWasPressed() || !follower.isBusy())) stopParkPath();
@@ -349,6 +366,8 @@ public class tele_red extends LinearOpMode {
         Intake.setPower(0);
         follower.manual();
         automatedDrive = false;
+        holding = false;
+        stickIdleTimer.reset();
         manualZeroState = 0;
         gateTriggerPrev = false;
         gateToggleOpen = false;
@@ -363,8 +382,9 @@ public class tele_red extends LinearOpMode {
     }
 
     private void cyclePipeline() {
-        if(pipeline==1){pipeline=2;lime.setAlliance(1);}
-        else if(pipeline==2){pipeline=1;lime.setAlliance(2);} 
+        BLUE=!BLUE;
+        lime.setAlliance(BLUE?1:2);
+        mark("B alliance: " + (BLUE ? "blue" : "red"));
     }
 
     private void updateLoopTiming() {
@@ -403,13 +423,36 @@ public class tele_red extends LinearOpMode {
         follower.update();
     }
 
-    private void rezeroHeading() {
-        Pose currentPose = follower.pose();
-        follower.setPose(new Pose(currentPose.x(), currentPose.y(), 0));
-        mark("dpad-left heading rezero");
+    /** Sticks moved: normal driving. Sticks released: save the pose once and hold it. */
+    private void driveOrHold() {
+        boolean sticksActive = Math.abs(gamepad1.left_stick_x) > STICK_DEADBAND
+                || Math.abs(gamepad1.left_stick_y) > STICK_DEADBAND
+                || Math.abs(gamepad1.right_stick_x) > STICK_DEADBAND;
+        if (sticksActive || !positionHold) {
+            stickIdleTimer.reset();
+            holding = false;
+            driveManual();
+        } else if (!holding) {
+            if (stickIdleTimer.milliseconds() < HOLD_SETTLE_MS) {
+                driveManual();
+            } else {
+                follower.hold(follower.pose());   // follower.update() in the main loop does the correcting
+                holding = true;
+            }
+        }
+    }
+
+    /** Stop holding before anything that blocks the loop or drives the motors directly. */
+    private void releaseHold() {
+        stickIdleTimer.reset();
+        if (!holding) return;
+        holding = false;
+        follower.manual(ManualDrive.fieldCentric(0, 0, 0, 0));
+        follower.update();
     }
 
     private void startParkPath() {
+        holding = false;
         follower.follow(parkingPath());
         automatedDrive = true;
         mark("dpad-right park path started");
@@ -619,6 +662,7 @@ public class tele_red extends LinearOpMode {
         telemetry.addData("gate_zeroed", "%b", gate_zeroed);
         telemetry.addData("automatedDrive / follower busy", "%b / %b", automatedDrive, follower.isBusy());
         telemetry.addData("depol", "%b", depol);
+        telemetry.addData("positionHold (RS button) / holding", "%b / %b", positionHold, holding);
         telemetry.addData("reversedField (LS button)", "%b", reversedField);
         telemetry.addData("botCentric (X+Y+A+B)", "%b", botCentric);
         telemetry.addData("abort (Start+Back)", "%b", abort);
@@ -677,25 +721,15 @@ public class tele_red extends LinearOpMode {
     }
 
     private void telemetryLimelight() {
-        telemetry.addLine("=== LIMELIGHT ===");
-        LLResult llr = lime.getLatestResult();
-        telemetry.addData("Pipeline", Map.of(
-                1, "red",
-                2, "blue"
-        ).get(pipeline));
-        telemetry.addData("Pipeline #:",pipeline);
-        if (llr == null) {
-            telemetry.addData("Result", "null");
-        } else {
-            telemetry.addData("Valid", llr.isValid());
-            telemetry.addData("tx / ty / ta", "%.2f / %.2f / %.3f", llr.getTx(), llr.getTy(), llr.getTa());
-            telemetry.addData("is_near_2 would say (ta > 0.6)", llr.getTa() > 0.6 ? "NEAR" : "FAR");
-        }
-        double limeDist = lime.getDistance();
-        telemetry.addData("Distance", "%.2f", limeDist);
-        telemetry.addData("Predicted A-shot rpm", limeDist > 0.5
-                ? String.format("%.0f", ftc_fns.near_shot_shooter_rpm * 0.7 * limeDist / Math.sqrt(Math.max(limeDist - 0.5, 0.25)) * SHOOTER_SCALE)
-                : "n/a (dist <= 0.5)");
+        telemetry.addLine("=== LIMELIGHT CLUSTER ===");
+        telemetry.addData("Alliance", BLUE?"blue":"red");
+        telemetry.addData("Cluster ID", lime.getTagID());
+        telemetry.addData("Tags detected", lime.getTagCount());
+        telemetry.addData("Bearing", "%.2f deg", lime.getxFromTag());
+        telemetry.addData("Elevation", "%.2f deg", lime.getyFromTag());
+        telemetry.addData("Distance", "%.3f m", lime.getDistance());
+        telemetry.addData("Camera position", Arrays.toString(lime.getTagPositionM()));
+        telemetry.addData("Target area", lime.getaFromTag());
     }
 
     private void telemetryButtons() {
