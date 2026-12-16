@@ -126,10 +126,11 @@ public class tele_red extends LinearOpMode {
         DcMotor Intake = hardwareMap.get(DcMotor.class, "intake");
         DcMotor Gate = hardwareMap.get(DcMotor.class, "transfer");
         Servo depollinator= hardwareMap.get(Servo.class, "depop");
+        Servo depollinator2 = hardwareMap.get(Servo.class, "depop2");
         VoltageSensor ControlHub_VoltageSensor = hardwareMap.get(VoltageSensor.class, "Control Hub");
         //1 is red_close, 2 is blue_close, 3 is red_far 4 is blue_far
-        lime = new Limelight( hardwareMap, pipeline) ;
-
+        lime = new Limelight( hardwareMap, 0) ;
+        lime.setAlliance(2);
         DcMotorEx gateEx = (DcMotorEx) Gate;
         DcMotorEx intakeEx = (DcMotorEx) Intake;
 
@@ -152,7 +153,7 @@ public class tele_red extends LinearOpMode {
         waitForStart();
 
         // Home against the hard stop (zero), then go up to the open position and back down to closed.
-        homeGate(Gate, Intake, gateEx, depollinator, power_adj);
+        homeGate(Gate, Intake, gateEx, depollinator,depollinator2, power_adj);
 
         // Whatever way the robot is facing right now becomes field-forward. Captured once, never reset.
         follower.update();
@@ -165,7 +166,7 @@ public class tele_red extends LinearOpMode {
         while (opModeIsActive()) {
 
             if (abortRequested) {
-                abortSoftReset(FrontLeft, FrontRight, BackLeft, BackRight, Shoot, Intake, Gate, depollinator);
+                abortSoftReset(FrontLeft, FrontRight, BackLeft, BackRight, Shoot, Intake, Gate, depollinator,depollinator2);
                 continue;
             }
 
@@ -215,7 +216,7 @@ public class tele_red extends LinearOpMode {
             follower.update();
 
             if (faceReady(FACE_Y, faceNow)) {
-                if(depol){retractDepollinator(depollinator);depol=false;}else{pulseDepollinator(depollinator);depol=true;}
+                if(depol){retractDepollinator(depollinator,depollinator2);depol=false;}else{pulseDepollinator(depollinator,depollinator2);depol=true;}
             };
 
 
@@ -278,8 +279,9 @@ public class tele_red extends LinearOpMode {
 
     /** Homes the gate against its hard stop (same stall logic as the X re-zero), zeroes there,
      *  then drives to the set positions: open (gate_up_position), then closed (0). */
-    private void homeGate(DcMotor Gate, DcMotor Intake, DcMotorEx gateEx, Servo depollinator, double power_adj) {
+    private void homeGate(DcMotor Gate, DcMotor Intake, DcMotorEx gateEx, Servo depollinator,Servo depollinator2, double power_adj) {
         depollinator.setPosition(0.1);
+        depollinator2.setPosition(0.1);
         Intake.setPower(0);
 
         // --- 1. Drive into the hard stop until stall / travel limit / timeout ---
@@ -340,7 +342,7 @@ public class tele_red extends LinearOpMode {
     // ABORT / PIPELINE / TIMING
     // =====================================================================
     private void abortSoftReset(DcMotor FrontLeft, DcMotor FrontRight, DcMotor BackLeft, DcMotor BackRight,
-                                DcMotorEx Shoot, DcMotor Intake, DcMotor Gate, Servo depollinator) {
+                                DcMotorEx Shoot, DcMotor Intake, DcMotor Gate, Servo depollinator, Servo depollinator2) {
         FrontLeft.setPower(0); FrontRight.setPower(0);
         BackLeft.setPower(0);  BackRight.setPower(0);
         Shoot.setPower(0);
@@ -352,6 +354,7 @@ public class tele_red extends LinearOpMode {
         gateToggleOpen = false;
         shoot_toggle = false;
         depollinator.setPosition(0.1);
+        depollinator2.setPosition(0.1);
         depol = false;
         ftc_fns.close_gate(Gate);
         abort = false;
@@ -360,8 +363,8 @@ public class tele_red extends LinearOpMode {
     }
 
     private void cyclePipeline() {
-        pipeline=(pipeline+1)%3;
-        if(pipeline==0)pipeline=1;
+        if(pipeline==1){pipeline=2;lime.setAlliance(1);}
+        else if(pipeline==2){pipeline=1;lime.setAlliance(2);} 
     }
 
     private void updateLoopTiming() {
@@ -421,13 +424,14 @@ public class tele_red extends LinearOpMode {
     // =====================================================================
     // DEPOLLINATOR
     // =====================================================================
-    private void pulseDepollinator(Servo depollinator) {
+    private void pulseDepollinator(Servo depollinator,Servo depollinator2) {
         depollinator.setPosition(0.5);
+        depollinator2.setPosition(0.5);
         mark("Y depollinator pulse");
     }
 
-    private void retractDepollinator(Servo depollinator) {
-        depollinator.setPosition(0.1);
+    private void retractDepollinator(Servo depollinator,Servo depollinator2) {
+        depollinator.setPosition(0.1);depollinator2.setPosition(0.1);
     }
 
     /** Right trigger: gate TOGGLE (press once = open, press again = close). Called every loop. */

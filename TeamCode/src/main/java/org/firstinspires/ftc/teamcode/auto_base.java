@@ -52,6 +52,7 @@ public abstract class auto_base extends LinearOpMode {
         DcMotor Intake     = hardwareMap.get(DcMotor.class, "intake");
         DcMotor Gate       = hardwareMap.get(DcMotor.class, "transfer");
         Servo depollinator = hardwareMap.get(Servo.class, "depop");
+        Servo depollinator2 = hardwareMap.get(Servo.class, "depop2");
         VoltageSensor battery = hardwareMap.get(VoltageSensor.class, "Control Hub");
 
         // 1 = red, 2 = blue (matches teleop pipeline numbering)
@@ -123,6 +124,7 @@ public abstract class auto_base extends LinearOpMode {
             //depol
             // extend the depollinator and hold so it can knock the balls loose
             depollinator.setPosition(DEPOL_EXTENDED);
+            depollinator2.setPosition(DEPOL_EXTENDED);
             sleep(DEPOL_EXTEND_MS);
             // back away from the depollinator
             fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, -DRIVE_POWER);
@@ -130,6 +132,7 @@ public abstract class auto_base extends LinearOpMode {
             fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
             // lift the depollinator back up
             depollinator.setPosition(DEPOL_RETRACTED);
+            depollinator2.setPosition(DEPOL_RETRACTED);
             sleep(DEPOL_LIFT_MS);
             // go forward a bit, then the existing intake block below picks the balls up
             fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, DRIVE_POWER);
