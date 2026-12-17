@@ -14,6 +14,7 @@ import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.ManualDrive;
 
+
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
@@ -33,7 +34,7 @@ public class tele_red extends LinearOpMode {
     private volatile boolean abortRequested = false;
 
     public double max_drive_power = 0.70001;
-    static final double SHOOTER_SCALE = 0.95;
+    static final double SHOOTER_SCALE = 0.8581;
 
     static final double INTAKE_IDLE_POWER = 0.0;
 
@@ -72,11 +73,11 @@ public class tele_red extends LinearOpMode {
     // Field-centric reversal: true = heading offset by 180 deg. Toggle with left stick button.
     private boolean reversedField = false;
 
-    // Heading the robot had at start. Captured once when the opmode starts; field-forward = this direction.
+    // Field-forward direction. Set to the robot's heading each time field-centric is switched on.
     private double fieldForwardOffset = 0;
 
-    // Robot-centric drive: toggled by pressing X+Y+A+B all at once. false = field-centric.
-    private boolean botCentric = false;
+    // Robot-centric by default. Press X+Y+A+B all at once to toggle field-centric.
+    private boolean botCentric = true;
 
     // Drive stick direction: -1 = inverted (current), 1 = original direction.
     static final double STICK_SIGN = -1;
@@ -188,6 +189,11 @@ public class tele_red extends LinearOpMode {
                 chordLatched = true;
                 Arrays.fill(facePending, -1);
                 botCentric = !botCentric;
+                if (!botCentric) {
+                    // Whichever way the robot faces now becomes field-forward
+                    fieldForwardOffset = follower.pose().heading();
+                    reversedField = false;
+                }
                 mark("drive mode: " + (botCentric ? "ROBOT-centric" : "FIELD-centric"));
             }
             if (!anyFaceDown) chordLatched = false;
@@ -407,7 +413,7 @@ public class tele_red extends LinearOpMode {
     /** Heading fed to the drive math. Robot-centric = 0 (no rotation of the stick inputs). */
     private double driveHeading() {
         if (botCentric) return 0;
-        // Heading relative to the start direction (start direction = field-forward).
+        // Heading relative to field-forward.
         // Optional 180 degree flip if reversedField is toggled on.
         return follower.pose().heading() - fieldForwardOffset + (reversedField ? Math.PI : 0);
     }

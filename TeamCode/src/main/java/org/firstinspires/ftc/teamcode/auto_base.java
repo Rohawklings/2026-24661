@@ -1,188 +1,232 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.pedropathing.api.Paths;
+import com.pedropathing.follower.Follower;
+import com.pedropathing.follower.ManualDrive;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
-import com.pedropathing.follower.Follower;
+import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 
 public abstract class auto_base extends LinearOpMode {
     ftc_2025_functions fns = new ftc_2025_functions();
 
-    // ---- Tunables ----
-    static final double DEPOL_EXTENDED  = 0.5;   // same as teleop Y pulse
-    static final double DEPOL_RETRACTED = 0.1;   // same as teleop retract
-    static final long   DEPOL_EXTEND_MS = 500;   // time for the servo to extend and do its job
-    static final long   DEPOL_BACK_MS   = 300;   // how far to back away
-    static final long   DEPOL_LIFT_MS   = 300;   // time for the servo to retract
-    static final long   DEPOL_FWD_MS    = 300;   // how far forward before intaking
-    static final double DRIVE_POWER      = 0.4;
-    static final long   DRIVE_FWD_MS     = 1500;   // tune: how far "forward for a bit" goes
-    static final double PRESPIN_SCALE    = 0.95;  // same idea as teleop SHOOTER_SCALE
-    static final int    SHOT_CYCLES      = 1;     // raise to 3 if one feed cycle doesn't clear the preload
-    static final long SETTLE_MS = 150;   // let the bot stop rocking before aiming
-    static final long ROTATE_MS  = 1000;
-    static final long DRIVE_DEPOL_MS=100;
-    static final long INTAKE_TIME=1000;
-    static final long REROTATE_MS=500;
+    // ---- Route, in inches from the start spot (+x forward, +y left) ----
+    // Measure these with the "Auto Measure" OpMode.
+    static final double SHOOT_X = 6;    // small drive forward to the shooting spot
+    static final double SIDE_Y  = 12;   // step left, short of the flower
+    static final double PARK_X  = 48;   // forward until beside the parking zone
+    static final double PARK_Y  = 36;   // left into the parking zone
 
-    // ---- Park tunables ----
-    static final boolean PARK_TURN_CLOCKWISE = false;  // flip if the bot turns the wrong way
-    static final double  PARK_TURN_POWER     = 0.4;
-    static final long    PARK_TURN_MS        = 700;    // tune: time to turn ~90 degrees
-    static final double  PARK_POWER          = 0.4;
-    static final long    PARK_STRAFE_MS      = 1200;   // tune: how far right to strafe
+    // ---- Other tunables ----
+    static final double DRIVE_SPEED       = 0.6;
+    static final double DEPOL_RETRACTED   = 0.1;
+    static final long   SETTLE_MS         = 200;
+    static final long   MOVE_TIMEOUT_MS   = 4000;
+    static final long   FEED_MS           = 2000;   // gate open + intake on, long enough for all 4
+    static final long   GATE_TIMEOUT_MS   = 1500;
+    static final long   SPINUP_TIMEOUT_MS = 2000;
+    static final double PRESPIN_SCALE     = 0.95;
 
     private Follower follower;
+    private DcMotor[] drive;
+    private DcMotorEx shoot;
+    private DcMotor intake, gate;
+    private Limelight lime;
+    private double powerAdj;
+    private String aimStatus = "not run";
 
-    /** true = blue alliance (Limelight pipeline 2), false = red (pipeline 1). */
+    /** true = blue alliance, false = red. */
     protected abstract boolean isBlue();
 
     @Override
     public void runOpMode() {
-        follower = Constants.create(hardwareMap);
-        DcMotor FrontLeft  = hardwareMap.get(DcMotor.class, "LUmotor");
-        DcMotor FrontRight = hardwareMap.get(DcMotor.class, "RUmotor");
-        DcMotor BackLeft   = hardwareMap.get(DcMotor.class, "LBmotor");
-        DcMotor BackRight  = hardwareMap.get(DcMotor.class, "RBmotor");
-        DcMotorEx Shoot    = hardwareMap.get(DcMotorEx.class, "outtake");
-        DcMotor Intake     = hardwareMap.get(DcMotor.class, "intake");
-        DcMotor Gate       = hardwareMap.get(DcMotor.class, "transfer");
-        Servo depollinator = hardwareMap.get(Servo.class, "depop");
-        Servo depollinator2 = hardwareMap.get(Servo.class, "depop2");
+        DcMotor frontLeft  = hardwareMap.get(DcMotor.class, "LUmotor");
+        DcMotor frontRight = hardwareMap.get(DcMotor.class, "RUmotor");
+        DcMotor backLeft   = hardwareMap.get(DcMotor.class, "LBmotor");
+        DcMotor backRight  = hardwareMap.get(DcMotor.class, "RBmotor");
+        drive  = new DcMotor[]{frontLeft, frontRight, backLeft, backRight};
+        shoot  = hardwareMap.get(DcMotorEx.class, "outtake");
+        intake = hardwareMap.get(DcMotor.class, "intake");
+        gate   = hardwareMap.get(DcMotor.class, "transfer");
+        Servo depol1 = hardwareMap.get(Servo.class, "depop");
+        Servo depol2 = hardwareMap.get(Servo.class, "depop2");
         VoltageSensor battery = hardwareMap.get(VoltageSensor.class, "Control Hub");
 
-        // 1 = red, 2 = blue (matches teleop pipeline numbering)
-        Limelight lime = new Limelight(hardwareMap, 0);
+        lime = new Limelight(hardwareMap, 0);
         lime.setAlliance(isBlue() ? 1 : 2);
 
-        for (DcMotor m : new DcMotor[]{FrontLeft, FrontRight, BackLeft, BackRight}) {
+        for (DcMotor m : drive) {
             m.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
             m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         }
+
         fns.set_motor_orientations_PIDF_and_zero_power_behavior(
-                FrontLeft, FrontRight, BackLeft, BackRight, Shoot, Intake, Gate);
+                frontLeft, frontRight, backLeft, backRight, shoot, intake, gate);
+        follower = Constants.create(hardwareMap);   // created last so Pedro's motor directions apply
 
-        double powerAdj = fns.adjust_power(battery.getVoltage(), telemetry);
+        powerAdj = fns.adjust_power(battery.getVoltage(), telemetry);
 
-        telemetry.addLine("Ready. Preload loaded, gate closed.");
+        telemetry.addLine("Ready. 4 preloaded, gate closed.");
         telemetry.addData("Alliance", isBlue() ? "BLUE" : "RED");
         telemetry.update();
 
         waitForStart();
         if (isStopRequested()) return;
 
-        // Lock gate at its init position and tuck the depollinator
-        fns.zero_gate(Gate);
-        //depollinator.setPosition(0.5);
+        fns.zero_gate(gate);
+        depol1.setPosition(DEPOL_RETRACTED);
+        depol2.setPosition(DEPOL_RETRACTED);
 
-        // 1) Drive forward off the starting position
-        fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, DRIVE_POWER);
-        sleep(DRIVE_FWD_MS);
-        fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
-        fns.rotate_clockwise(FrontLeft,FrontRight,BackLeft,BackRight,DRIVE_POWER);
-        sleep(ROTATE_MS);
-        // 2) Pre-spin the flywheel (no waiting) while we aim
+        Pose start      = new Pose(0, 0, 0);
+        Pose shootSpot  = new Pose(SHOOT_X, 0, 0);
+        Pose sideSpot   = new Pose(SHOOT_X, SIDE_Y, 0);
+        Pose besidePark = new Pose(PARK_X, SIDE_Y, 0);
+        Pose park       = new Pose(PARK_X, PARK_Y, 0);
+
+        follower.setPose(start);
+        follower.update();
+
+        // Spin up while driving so the first shot is quicker
         fns.set_shooter_speed(fns.near_shot_shooter_rpm * PRESPIN_SCALE,
-                false, Shoot, telemetry, gamepad1);
+                false, shoot, telemetry, gamepad1);
 
-        // 3) Auto-aim at the target tag (rotation only, skip Y)
-        ftc_2025_functions.AimResultPair aim = fns.auto_aim(
-                isBlue(), true, FrontLeft, FrontRight, BackLeft, BackRight,
-                lime, telemetry, gamepad1);
+        // 1) Forward a little
+        moveTo(start, shootSpot);
 
-        if (opModeIsActive()) {
-            if (!aim.isSuccess()) {
-                telemetry.addLine("Aim failed - shooting anyway from current heading");
-                telemetry.update();
-            }
+        // 2) Auto aim and shoot all 4
+        aimAndShoot(shootSpot);
+        turnTo(shootSpot);   // face the starting direction again
+        shoot.setVelocity(0);
+        shoot.setPower(0);
 
-            // 4) Set RPM from distance table and wait for the flywheel
-            double dist = fns.get_dist_safe(lime, true);
-            double rpm = fns.rpm_for_distance(dist);
-            telemetry.addData("Shot dist / rpm", "%.2f / %.0f", dist, rpm);
+        // 3) Left a bit, clear of the flower
+        moveTo(shootSpot, sideSpot);
+
+        // 4) Forward until beside the parking zone
+        moveTo(sideSpot, besidePark);
+
+        // 5) Left into the parking zone
+        moveTo(besidePark, park);
+
+        // Hold the parking spot until auto ends
+        while (opModeIsActive()) {
+            follower.update();
+            telemetry.addData("Aim", aimStatus);
+            telemetry.addData("Pose", "%.1f, %.1f, %.0f deg", follower.pose().x(),
+                    follower.pose().y(), Math.toDegrees(follower.pose().heading()));
             telemetry.update();
-
-            // 5) Shoot the preload
-            for (int i = 0; i < SHOT_CYCLES && opModeIsActive(); i++) {
-                fns.set_shooter_speed(rpm, true, Shoot, telemetry, gamepad1);
-                fns.make_near_shot(powerAdj, true, true, Intake, Gate);
-            }
-            fns.rotate_counter_clockwise(FrontLeft,FrontRight,BackLeft,BackRight,DRIVE_POWER);
-            sleep(REROTATE_MS);
-            //move back 1/5 of orig dist
-            fns.strafe_left(FrontLeft, FrontRight, BackLeft, BackRight, DRIVE_POWER);
-            sleep(DRIVE_FWD_MS*4);
-            //fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
-            //move to depol
-            fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, DRIVE_POWER);
-            sleep(DRIVE_DEPOL_MS);
-            //fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
-            //depol
-            // extend the depollinator and hold so it can knock the balls loose
-            depollinator.setPosition(DEPOL_EXTENDED);
-            depollinator2.setPosition(DEPOL_EXTENDED);
-            sleep(DEPOL_EXTEND_MS);
-            // back away from the depollinator
-            fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, -DRIVE_POWER);
-            sleep(DEPOL_BACK_MS);
-            fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
-            // lift the depollinator back up
-            depollinator.setPosition(DEPOL_RETRACTED);
-            depollinator2.setPosition(DEPOL_RETRACTED);
-            sleep(DEPOL_LIFT_MS);
-            // go forward a bit, then the existing intake block below picks the balls up
-            fns.move_forward(FrontLeft, FrontRight, BackLeft, BackRight, DRIVE_POWER);
-            sleep(DEPOL_FWD_MS);
-            fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
-            //intake
-            Intake.setPower(1*powerAdj);
-            sleep(INTAKE_TIME);
-            Intake.setPower(0);
-            //shoot
-            aim = fns.auto_aim(
-                    isBlue(), true, FrontLeft, FrontRight, BackLeft, BackRight,
-                    lime, telemetry, gamepad1);
-            if (!aim.isSuccess()) {
-                telemetry.addLine("Aim failed - shooting anyway from current heading");
-                telemetry.update();
-            }
-            //Set RPM from distance table and wait for the flywheel
-            dist = fns.get_dist_safe(lime, true);
-            rpm = fns.rpm_for_distance(dist);
-            telemetry.addData("Shot dist / rpm", "%.2f / %.0f", dist, rpm);
-            telemetry.update();
-
-            //Shoot the preload
-            for (int i = 0; i < SHOT_CYCLES && opModeIsActive(); i++) {
-                fns.set_shooter_speed(rpm, true, Shoot, telemetry, gamepad1);
-                fns.make_near_shot(powerAdj, true, true, Intake, Gate);
-            }
-
-            // 7) Park: spin the shooter down, turn to ~90 degrees, then strafe right into the park zone
-            Shoot.setVelocity(0);
-            Shoot.setPower(0);
-
-            if (PARK_TURN_CLOCKWISE) {
-                fns.rotate_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, PARK_TURN_POWER);
-            } else {
-                fns.rotate_counter_clockwise(FrontLeft, FrontRight, BackLeft, BackRight, PARK_TURN_POWER);
-            }
-            sleep(PARK_TURN_MS);
-            fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, (int) SETTLE_MS);
-
-            fns.strafe_right(FrontLeft, FrontRight, BackLeft, BackRight, PARK_POWER);
-            sleep(PARK_STRAFE_MS);
-            fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, 0);
         }
 
-        // 6) Clean shutdown
-        Shoot.setVelocity(0);
-        Shoot.setPower(0);
-        Intake.setPower(0);
-        fns.stop_drive(FrontLeft, FrontRight, BackLeft, BackRight, 0);
+        follower.stop();
+        intake.setPower(0);
+        shoot.setPower(0);
+    }
+
+    // ---- Movement helpers (all keep follower.update() running) ----
+
+    /** Follow a straight line, then keep holding the end point. */
+    private void moveTo(Pose from, Pose to) {
+        if (!opModeIsActive()) return;
+        if (Math.hypot(to.x() - from.x(), to.y() - from.y()) >= 1) {
+            Path path = Paths.line(from, to)
+                    .constant(to.heading())
+                    .with(Constants.foresightConfig.maxPathSpeed.at(DRIVE_SPEED));
+            follower.follow(path);
+            ElapsedTime timer = new ElapsedTime();
+            do {
+                follower.update();
+            } while (opModeIsActive() && follower.isBusy()
+                    && timer.milliseconds() < MOVE_TIMEOUT_MS);
+        }
+        follower.hold(to);
+        holdFor(SETTLE_MS);
+    }
+
+    private void turnTo(Pose target) {
+        follower.hold(target);
+        ElapsedTime timer = new ElapsedTime();
+        double error;
+        do {
+            follower.update();
+            double diff = target.heading() - follower.pose().heading();
+            error = Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)));
+        } while (opModeIsActive() && error > Math.toRadians(2)
+                && timer.milliseconds() < MOVE_TIMEOUT_MS);
+        holdFor(SETTLE_MS);
+    }
+
+    /** Wait while actively holding position (use instead of sleep). */
+    private void holdFor(long ms) {
+        ElapsedTime timer = new ElapsedTime();
+        while (opModeIsActive() && timer.milliseconds() < ms) {
+            follower.update();
+        }
+    }
+
+    // ---- Vision and shooting ----
+
+    private void aimAndShoot(Pose spot) {
+        if (!opModeIsActive()) return;
+
+        // Release Pedro's hold the same way teleop does, then run the teleop auto aim
+        follower.manual(ManualDrive.fieldCentric(0, 0, 0, 0));
+        follower.update();
+        ftc_2025_functions.AimResultPair result = fns.auto_aim(
+                isBlue(), true, drive[0], drive[1], drive[2], drive[3],
+                lime, telemetry, gamepad1);
+        aimStatus = result.isSuccess() ? "OK" : "FAILED, tags seen: " + lime.getTagCount();
+        follower.update();
+
+        // Keep the aimed heading, but return to the spot if aiming or a push moved us
+        follower.hold(new Pose(spot.x(), spot.y(), follower.pose().heading()));
+        holdFor(SETTLE_MS);
+
+        double dist = fns.get_dist_safe(lime, true);
+        double rpm = fns.rpm_for_distance(dist);
+        telemetry.addData("Aim", aimStatus);
+        telemetry.addData("Shot dist / rpm", "%.2f / %.0f", dist, rpm);
+        telemetry.update();
+
+        shootAll(rpm);
+    }
+
+    /** Spin up, open the gate once, run the intake until all pollens are fed, then close. */
+    private void shootAll(double rpm) {
+        intake.setPower(0);
+        fns.set_shooter_speed(rpm, false, shoot, telemetry, gamepad1);
+
+        double targetTps = fns.convert_rpm_to_tps(rpm);
+        ElapsedTime timer = new ElapsedTime();
+        while (opModeIsActive() && shoot.getVelocity() < 0.95 * targetTps
+                && timer.milliseconds() < SPINUP_TIMEOUT_MS) {
+            follower.update();
+        }
+
+        fns.lift_gate(false, gate, intake);
+        timer.reset();
+        while (opModeIsActive() && gate.isBusy() && timer.milliseconds() < GATE_TIMEOUT_MS) {
+            follower.update();
+        }
+
+        double feedPower = fns.shoot_trigger_intake_pwr * powerAdj;
+        timer.reset();
+        while (opModeIsActive() && timer.milliseconds() < FEED_MS) {
+            intake.setPower(feedPower);
+            follower.update();
+        }
+
+        intake.setPower(0);
+        fns.close_gate(gate);
+        timer.reset();
+        while (opModeIsActive() && gate.isBusy() && timer.milliseconds() < GATE_TIMEOUT_MS) {
+            follower.update();
+        }
     }
 }
