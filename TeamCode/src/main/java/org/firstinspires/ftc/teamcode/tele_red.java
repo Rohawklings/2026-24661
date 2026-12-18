@@ -14,7 +14,6 @@ import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.ManualDrive;
 
-
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
@@ -34,7 +33,23 @@ public class tele_red extends LinearOpMode {
     private volatile boolean abortRequested = false;
 
     public double max_drive_power = 0.70001;
-    static final double SHOOTER_SCALE = 0.8581;
+    static final double SHOOTER_SCALE = 0.3;
+
+    // Recovery boost: each time a ball drops the flywheel speed, the target rpm goes up another step.
+    static final double RECOVERY_BOOST   = 1.04;   // +4% of base rpm per ball fired (stacks)
+    static final int    MAX_BOOST_STEPS  = 4;      // never stack more than this many steps
+    static final double DIP_FRACTION     = 0.95;   // below this fraction of the current target = a ball just fired
+    static final double RECOVER_FRACTION = 0.98;   // back above this = ready to detect the next ball
+    private int boostCount = 0;
+    private boolean boostArmed = false;
+
+    // A-button auto-shot: pre-shot reverse pulse and feeding
+    static final boolean CUSTOM_AUTO_FEED = true;   // false = go back to make_near_shot
+    static final long    AUTO_FEED_MS     = 4000;   // flywheel + intake run time so all 4 shoot
+    static final long    REVERSE_MS       = 1000;   // reverse flywheel + intake right before shooting
+    static final long    REVERSE_SETTLE_MS = 500;   // max wait for a spinning flywheel to coast down first
+    static final double  REVERSE_SHOOT_POWER  = 0.3;
+    static final double  REVERSE_INTAKE_POWER = 0.3;
 
     static final double INTAKE_IDLE_POWER = 0.0;
 
@@ -55,6 +70,12 @@ public class tele_red extends LinearOpMode {
     static final double MANUAL_ZERO_STALL_MS = 250;
     static final double MANUAL_ZERO_MAX_TRAVEL = 1.5;
     static final long GATE_MOVE_TIMEOUT_MS = 1500;
+
+    // Gate hold: the gate's target is re-asserted every loop at this power, so pollen can't push it aside.
+    // If the gate motor gets hot or draws too much current, lower this (try 0.7).
+    static final double GATE_HOLD_POWER = 1.0;
+    private boolean gateHold = false;
+    private int gateHoldTarget = 0;
     public boolean BLUE=false;
 
     private Follower follower;
@@ -245,6 +266,8 @@ public class tele_red extends LinearOpMode {
             shoot_trigger = gamepad1.right_trigger;
             updateGateToggle(Gate, Intake);
             updateIntake(Intake, power_adj);
+            enforceGate(Gate);
+            updateRecoveryBoost(Shoot);
 
             if (gamepad1.leftBumperWasPressed()) toggleShooter(Shoot);
             if(gamepad1.dpadRightWasPressed()) {
@@ -327,15 +350,40 @@ public class tele_red extends LinearOpMode {
         gate_zeroed = true;
 
         // --- 3. Go UP to the set open position ---
-        ftc_fns.lift_gate(false, Gate, Intake);
+        openGate(Gate, Intake);
         waitForGate(Gate);
 
         // --- 4. Go back DOWN to the set closed position ---
-        ftc_fns.close_gate(Gate);
+        closeGate(Gate);
         waitForGate(Gate);
 
         gateToggleOpen = false;
         mark("gate homed: hard stop -> open -> closed");
+    }
+
+    /** Open the gate and remember its target so it can be held there. */
+    private void openGate(DcMotor Gate, DcMotor Intake) {
+        ftc_fns.lift_gate(false, Gate, Intake);
+        captureGateTarget(Gate);
+    }
+
+    /** Close the gate and remember its target so it can be held there. */
+    private void closeGate(DcMotor Gate) {
+        ftc_fns.close_gate(Gate);
+        captureGateTarget(Gate);
+    }
+
+    private void captureGateTarget(DcMotor Gate) {
+        gateHoldTarget = Gate.getTargetPosition();
+        gateHold = true;
+    }
+
+    /** Called every loop: keeps the gate driving to its commanded position at full hold power. */
+    private void enforceGate(DcMotor Gate) {
+        if (!gateHold || manualZeroState != 0) return;
+        if (Gate.getTargetPosition() != gateHoldTarget) Gate.setTargetPosition(gateHoldTarget);
+        if (Gate.getMode() != DcMotor.RunMode.RUN_TO_POSITION) Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        if (Math.abs(Gate.getPower() - GATE_HOLD_POWER) > 0.001) Gate.setPower(GATE_HOLD_POWER);
     }
 
     /** Waits for a RUN_TO_POSITION gate move to finish (or time out). */
@@ -381,7 +429,7 @@ public class tele_red extends LinearOpMode {
         depollinator.setPosition(0.1);
         depollinator2.setPosition(0.1);
         depol = false;
-        ftc_fns.close_gate(Gate);
+        closeGate(Gate);
         abort = false;
         abortRequested = false;
         mark("ABORT: soft reset");
@@ -489,10 +537,10 @@ public class tele_red extends LinearOpMode {
         if (gateTriggerHeld && !gateTriggerPrev && manualZeroState == 0) {
             gateToggleOpen = !gateToggleOpen;
             if (gateToggleOpen) {
-                ftc_fns.lift_gate(false, Gate, Intake);
+                openGate(Gate, Intake);
                 mark("R-trigger gate OPEN");
             } else {
-                ftc_fns.close_gate(Gate);
+                closeGate(Gate);
                 mark("R-trigger gate CLOSED");
             }
         }
@@ -523,10 +571,91 @@ public class tele_red extends LinearOpMode {
         intakeHeldPrev = intakeHeld;
     }
 
+    /**
+     * While feeding, every time a ball drops the flywheel speed, raise the target rpm one more step.
+     * Steps stack (+4%, +8%, +12%, ...) and reset when the gate closes.
+     */
+    private void updateRecoveryBoost(DcMotorEx Shoot) {
+        double baseRpm = ftc_fns.near_shot_shooter_rpm * SHOOTER_SCALE;
+        if (shoot_toggle && gateToggleOpen) {
+            stackBoost(Shoot, baseRpm);
+        } else if (boostCount > 0 || boostArmed) {
+            if (shoot_toggle && boostCount > 0) {
+                ftc_fns.set_shooter_speed(baseRpm, false, Shoot, telemetry, gamepad1);
+            }
+            boostCount = 0;
+            boostArmed = false;
+        }
+    }
+
+    /** One step of the stacking boost logic. Call every loop while balls are being fed. */
+    private void stackBoost(DcMotorEx Shoot, double baseRpm) {
+        double curRpm = baseRpm * (1 + (RECOVERY_BOOST - 1) * boostCount);
+        double curTps = ftc_fns.convert_rpm_to_tps(curRpm);
+        double vel = Shoot.getVelocity();
+        if (boostArmed) {
+            if (vel < DIP_FRACTION * curTps && boostCount < MAX_BOOST_STEPS) {
+                boostCount++;
+                ftc_fns.set_shooter_speed(baseRpm * (1 + (RECOVERY_BOOST - 1) * boostCount),
+                        false, Shoot, telemetry, gamepad1);
+                boostArmed = false;
+            }
+        } else if (vel >= RECOVER_FRACTION * curTps) {
+            boostArmed = true;   // only start watching for a dip once the flywheel is up to speed
+        }
+    }
+
+    /** Brief reverse of flywheel and intake right before shooting. */
+    private void reversePulse(DcMotorEx Shoot, DcMotor Intake) {
+        // Let a spinning flywheel coast down first so it isn't slammed into reverse
+        Shoot.setVelocity(0);
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && !abortRequested && Math.abs(Shoot.getVelocity()) > 100
+                && t.milliseconds() < REVERSE_SETTLE_MS) {
+            // wait
+        }
+        Shoot.setPower(0);
+        Shoot.setDirection(DcMotorSimple.Direction.REVERSE);
+        Shoot.setPower(REVERSE_SHOOT_POWER);
+        Intake.setPower(-REVERSE_INTAKE_POWER);
+        t.reset();
+        while (opModeIsActive() && !abortRequested && t.milliseconds() < REVERSE_MS) {
+            // wait
+        }
+        Shoot.setPower(0);
+        Shoot.setVelocity(0);
+        Shoot.setDirection(DcMotorSimple.Direction.FORWARD);
+        Intake.setPower(0);
+    }
+
+    /** Open the gate once and run the intake for AUTO_FEED_MS so every ball gets fed, with stacking boost. */
+    private void feedAllBalls(double baseRpm, DcMotorEx Shoot, DcMotor Intake, DcMotor Gate, double power_adj) {
+        boostCount = 0;
+        boostArmed = false;
+
+        openGate(Gate, Intake);
+        waitForGate(Gate);
+
+        double feedPower = 1.0; // maximum intake power while auto-feeding
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && !abortRequested && t.milliseconds() < AUTO_FEED_MS) {
+            Intake.setPower(feedPower);
+            enforceGate(Gate);
+            stackBoost(Shoot, baseRpm);
+        }
+
+        Intake.setPower(0);
+        boostCount = 0;
+        boostArmed = false;
+        closeGate(Gate);
+        waitForGate(Gate);
+    }
+
     /** X: non-blocking manual gate re-zero. State 0 = start, state 1 = wait for stall / travel limit / timeout. */
     private void zeroGate(DcMotor Gate, DcMotor Intake, DcMotorEx gateEx, double power_adj) {
         if (manualZeroState == 0) {
             mark("X gate re-zero");
+            gateHold = false;
             gateToggleOpen = false;
             Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
             Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
@@ -542,7 +671,7 @@ public class tele_red extends LinearOpMode {
             boolean timedOut = t >= MANUAL_ZERO_MS;
             if (stalled || overTravel || timedOut) {
                 ftc_fns.zero_gate(Gate);
-                ftc_fns.close_gate(Gate);
+                closeGate(Gate);
                 manualZeroState = 0;
                 mark("gate zeroed (" + (stalled ? "stall" : overTravel ? "travel limit" : "timeout") + ")");
             }
@@ -600,7 +729,7 @@ public class tele_red extends LinearOpMode {
 
         // Make sure the gate starts closed; the toggle state follows the gate.
         if (Gate.getCurrentPosition() > (ftc_fns.gate_closed_position + ftc_fns.gate_up_position) / 2 || gateToggleOpen) {
-            ftc_fns.close_gate(Gate);
+            closeGate(Gate);
         }
         gateToggleOpen = false;
 
@@ -620,20 +749,28 @@ public class tele_red extends LinearOpMode {
             aimSuccesses++;
             double dist = ftc_fns.get_dist_safe(lime, true);
             telemetry.addData("Near shot aim succeeded - distance", dist);
-            double shotRpm = ftc_fns.rpm_for_distance(dist);   // table + trim, capped
+            double shotRpm = Math.max(0, ftc_fns.rpm_for_distance(dist) - 50.0); // table result minus 50 RPM
             lastShotDist = dist;
             lastShotRpm = shotRpm;
+            reversePulse(Shoot, Intake);   // brief reverse right before shooting
             ftc_fns.set_shooter_speed(
                     shotRpm,
                     true, Shoot, telemetry, gamepad1);
-            // make_near_shot opens the gate, shoots, then closes it again
-            ftc_fns.make_near_shot(power_adj, true, true, Intake, Gate);
+            if (CUSTOM_AUTO_FEED) {
+                feedAllBalls(shotRpm, Shoot, Intake, Gate, power_adj);
+            } else {
+                // make_near_shot opens the gate, shoots, then closes it again
+                ftc_fns.make_near_shot(power_adj, true, true, Intake, Gate);
+            }
+            captureGateTarget(Gate);
             gateToggleOpen = false;
             shotCount++;
             mark(String.format("A auto-shot @ %.2f m, %.0f rpm", dist, shotRpm));
-            Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p/4, 0, 0, ftc_fns.pidf_f/4);
-            Shoot.setPower(0.4 * SHOOTER_SCALE);
-            Shoot.setVelocityPIDFCoefficients(ftc_fns.pidf_p, 0, 0, ftc_fns.pidf_f);
+            // End the auto-shot with a zero velocity target; do not re-power the flywheel.
+            Shoot.setVelocity(0);
+            shoot_toggle = false;
+            boostCount = 0;
+            boostArmed = false;
         } else {
             mark("A aim FAILED");
             hideTelemetryUntil = System.currentTimeMillis() + 5000;
