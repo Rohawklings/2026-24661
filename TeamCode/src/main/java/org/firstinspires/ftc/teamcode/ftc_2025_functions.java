@@ -20,7 +20,7 @@ public class ftc_2025_functions extends LinearOpMode {
     // Initialization
     public double init_gate_lift_pwr = -0.2;
     public int gate_closed_position = 85;    // resting closed position, a bit above the hard stop (0)
-    public int gate_up_position  = 370;      // open position
+    public int gate_up_position  = 340;      // open position
 
     public double near_shot_shooter_rpm = 2500;
     public double shoot_trigger_intake_pwr = 1;
@@ -49,7 +49,7 @@ public class ftc_2025_functions extends LinearOpMode {
     // near_shot_shooter_rpm, so keep the counts equal (and use "." not "," in the numbers).
     public double[] shot_table_dist_m = { 1.3, 1.35, 1.45, 1.5, 1.55, 1.60}; // (dist in meters, )
     // rpm values: previous table {2891, 2278, 2131, 2170, 2180, 2185} plus 300ish
-    public double[] shot_table_rpm    = {2281, 2338, 2331, 2340, 2360, 2405};
+    public double[] shot_table_rpm    = {2181, 2238, 2241, 2340, 2240, 2305};
     public double shot_rpm_trim = 0;         // D-pad up/down adds to this; applied on top of the table
     public double shot_rpm_hard_cap = 6000;  // never command more than this, whatever the table + trim say
     public double min_shot_dist_m = 1.3;    // never shoot closer than this (meters, reported distance)

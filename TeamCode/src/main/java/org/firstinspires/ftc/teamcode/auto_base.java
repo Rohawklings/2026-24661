@@ -20,7 +20,7 @@ public abstract class auto_base extends LinearOpMode {
 
     // ---- Route, in inches from the start spot (+x forward, +y left) ----
     // The robot shoots from the start spot first, then drives:
-    // backwards a bit -> left a bit -> backwards again -> left a bit -> backwards a bit -> left a bit again (park).
+    // backwards a bit -> left a bit -> backwards again -> left a bit -> backwards a bit -> left a bit again -> forwards a bit (park).
     // Adjust these during init with gamepad1 (see tuneDuringInit): dpad up/down picks a value,
     // dpad left/right changes it. These are only the starting defaults.
     static double BACK_1_IN = 12;   // backwards after the shot
@@ -28,6 +28,7 @@ public abstract class auto_base extends LinearOpMode {
     static double BACK_2_IN = 24;   // then backwards again
     static double LEFT_2_IN = 12;   // then left a bit more (also used for the final left move)
     static double BACK_3_IN = 12;   // then backwards a bit
+    static double FORWARD_IN = 7;   // then forwards a bit (park)
 
     // ---- Shot: uses the same tuned values as the A button in tele_base ----
     // Feed time, reverse pulse, recovery boost and gate hold are read straight from tele_base
@@ -106,6 +107,7 @@ public abstract class auto_base extends LinearOpMode {
         Pose left2 = new Pose(-BACK_1_IN - BACK_2_IN, LEFT_IN + LEFT_2_IN, 0);             // left = +y
         Pose back3 = new Pose(-BACK_1_IN - BACK_2_IN - BACK_3_IN, LEFT_IN + LEFT_2_IN, 0); // backwards = -x
         Pose left3 = new Pose(-BACK_1_IN - BACK_2_IN - BACK_3_IN, LEFT_IN + 2 * LEFT_2_IN, 0); // left again, same distance as LEFT_2_IN
+        Pose fwd   = new Pose(-BACK_1_IN - BACK_2_IN - BACK_3_IN + FORWARD_IN, LEFT_IN + 2 * LEFT_2_IN, 0); // forwards = +x
 
         follower.setPose(start);
         follower.update();
@@ -131,8 +133,11 @@ public abstract class auto_base extends LinearOpMode {
         // 6) Backwards a bit
         moveTo(left2, back3);
 
-        // 7) Left again, same distance as step 5 (park)
+        // 7) Left again, same distance as step 5
         moveTo(back3, left3);
+
+        // 8) Forwards a bit (park)
+        moveTo(left3, fwd);
 
         // Hold the parking spot until auto ends
         while (opModeIsActive()) {
@@ -156,7 +161,7 @@ public abstract class auto_base extends LinearOpMode {
      * Hold left bumper for 5x bigger steps.
      */
     private void tuneDuringInit() {
-        String[] names = {"Back 1 (in)", "Left (in)", "Back 2 (in)", "Left 2 (in)", "Back 3 (in)", "Drive speed"};
+        String[] names = {"Back 1 (in)", "Left (in)", "Back 2 (in)", "Left 2 (in)", "Back 3 (in)", "Forward (in)", "Drive speed"};
         int sel = 0;
         boolean lastUp = false, lastDown = false, lastLeft = false, lastRight = false;
 
@@ -178,12 +183,13 @@ public abstract class auto_base extends LinearOpMode {
                     case 2: BACK_2_IN = Math.max(0, BACK_2_IN + dir * 1.0 * mult); break;
                     case 3: LEFT_2_IN = Math.max(0, LEFT_2_IN + dir * 1.0 * mult); break;
                     case 4: BACK_3_IN = Math.max(0, BACK_3_IN + dir * 1.0 * mult); break;
-                    case 5: DRIVE_SPEED = Math.min(1.0, Math.max(0.1, DRIVE_SPEED + dir * 0.05 * mult)); break;
+                    case 5: FORWARD_IN = Math.max(0, FORWARD_IN + dir * 1.0 * mult); break;
+                    case 6: DRIVE_SPEED = Math.min(1.0, Math.max(0.1, DRIVE_SPEED + dir * 0.05 * mult)); break;
                 }
             }
             lastUp = up; lastDown = down; lastLeft = left; lastRight = right;
 
-            double[] vals = {BACK_1_IN, LEFT_IN, BACK_2_IN, LEFT_2_IN, BACK_3_IN, DRIVE_SPEED};
+            double[] vals = {BACK_1_IN, LEFT_IN, BACK_2_IN, LEFT_2_IN, BACK_3_IN, FORWARD_IN, DRIVE_SPEED};
             telemetry.addLine("Ready. 4 preloaded, gate closed.");
             telemetry.addData("Alliance", isBlue() ? "BLUE" : "RED");
             telemetry.addLine("Dpad up/down = select, left/right = change (LB = x5)");
@@ -308,7 +314,11 @@ public abstract class auto_base extends LinearOpMode {
         intake.setPower(0);
     }
 
-    /** Open the gate once and run the intake for AUTO_FEED_MS so every ball gets fed, with stacking boost. */
+    /**
+     * Auto shot ending. The gate stays closed through the reverse pulse and spin-up.
+     * Then: gate open -> run intake (and transfer) continuously for AUTO_FEED_MS (with stacking boost)
+     * -> stop flywheel -> close gate.
+     */
     private void feedAllBalls(double baseRpm) {
         boostCount = 0;
         boostArmed = false;
@@ -324,6 +334,9 @@ public abstract class auto_base extends LinearOpMode {
             stackBoost(baseRpm);
         }
 
+        // Time is up: stop the flywheel (and intake) first, then close the gate
+        shoot.setVelocity(0);
+        shoot.setPower(0);
         intake.setPower(0);
         boostCount = 0;
         boostArmed = false;
