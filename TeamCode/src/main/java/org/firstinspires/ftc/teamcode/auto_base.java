@@ -20,29 +20,29 @@ public abstract class auto_base extends LinearOpMode {
 
     // ---- Route, in inches from the start spot (+x forward, +y left) ----
     // The robot shoots from the start spot first, then drives:
-    // backwards a bit -> left a bit -> backwards again -> left a bit -> backwards a bit -> left a bit again -> forwards a bit (park).
-    // Adjust these during init with gamepad1 (see tuneDuringInit): dpad up/down picks a value,
+    // backwards a bit -> right a bit -> backwards again -> backwards -> right -> backwards again.
+    // Adjust these during init with gamepad1 (see tuneDuringInit): dpad up/d own picks a value,
     // dpad left/right changes it. These are only the starting defaults.
     static double BACK_1_IN = 12;   // backwards after the shot
-    static double LEFT_IN   = 24;   // then left
+    static double LEFT_IN = 38;   // then right (-y)
     static double BACK_2_IN = 24;   // then backwards again
-    static double LEFT_2_IN = 12;   // then left a bit more (also used for the final left move)
-    static double BACK_3_IN = 12;   // then backwards a bit
-    static double FORWARD_IN = 7;   // then forwards a bit (park)
+    static double LEFT_2_IN = 12;   // backwards distance before going right
+    static double BACK_3_IN = 12;   // right distance (-y)
+    static double FORWARD_IN = 29;   // backwards distance after going right (-x)
 
     // ---- Shot: uses the same tuned values as the A button in tele_base ----
     // Feed time, reverse pulse, recovery boost and gate hold are read straight from tele_base
     // (tele_base.AUTO_FEED_MS, REVERSE_MS, RECOVERY_BOOST, GATE_HOLD_POWER, ...),
     // so retuning them in tele_base retunes auto too.
-    static double  SHOT_RPM_OFFSET     = 50.0;   // tele autoShoot: table rpm minus 50
-    static boolean SHOOT_IF_AIM_FAILS  = true;   // false = skip the shot like teleop does
+    static double SHOT_RPM_OFFSET = 50.0;   // tele autoShoot: table rpm minus 50
+    static boolean SHOOT_IF_AIM_FAILS = true;   // false = skip the shot like teleop does
 
     // ---- Other tunables ----
-    static double DRIVE_SPEED       = 0.6;       // also adjustable during init
-    static double DEPOL_RETRACTED   = 0.1;
-    static long   SETTLE_MS         = 200;
-    static long   MOVE_TIMEOUT_MS   = 4000;
-    static long   SPINUP_TIMEOUT_MS = 2000;
+    static double DRIVE_SPEED = 0.6;       // also adjustable during init
+    static double DEPOL_RETRACTED = 0.1;
+    static long SETTLE_MS = 200;
+    static long MOVE_TIMEOUT_MS = 4000;
+    static long SPINUP_TIMEOUT_MS = 2000;
 
     private Follower follower;
     private DcMotor[] drive;
@@ -59,19 +59,21 @@ public abstract class auto_base extends LinearOpMode {
     private boolean gateHold = false;
     private int gateHoldTarget = 0;
 
-    /** true = blue alliance, false = red. */
+    /**
+     * true = blue alliance, false = red.
+     */
     protected abstract boolean isBlue();
 
     @Override
     public void runOpMode() {
-        DcMotor frontLeft  = hardwareMap.get(DcMotor.class, "LUmotor");
+        DcMotor frontLeft = hardwareMap.get(DcMotor.class, "LUmotor");
         DcMotor frontRight = hardwareMap.get(DcMotor.class, "RUmotor");
-        DcMotor backLeft   = hardwareMap.get(DcMotor.class, "LBmotor");
-        DcMotor backRight  = hardwareMap.get(DcMotor.class, "RBmotor");
-        drive  = new DcMotor[]{frontLeft, frontRight, backLeft, backRight};
-        shoot  = hardwareMap.get(DcMotorEx.class, "outtake");
+        DcMotor backLeft = hardwareMap.get(DcMotor.class, "LBmotor");
+        DcMotor backRight = hardwareMap.get(DcMotor.class, "RBmotor");
+        drive = new DcMotor[]{frontLeft, frontRight, backLeft, backRight};
+        shoot = hardwareMap.get(DcMotorEx.class, "outtake");
         intake = hardwareMap.get(DcMotor.class, "intake");
-        gate   = hardwareMap.get(DcMotor.class, "transfer");
+        gate = hardwareMap.get(DcMotor.class, "transfer");
         Servo depol1 = hardwareMap.get(Servo.class, "depop");
         Servo depol2 = hardwareMap.get(Servo.class, "depop2");
         VoltageSensor battery = hardwareMap.get(VoltageSensor.class, "Control Hub");
@@ -102,12 +104,12 @@ public abstract class auto_base extends LinearOpMode {
         // Built after start so Dashboard edits made during init are picked up
         Pose start = new Pose(0, 0, 0);
         Pose back1 = new Pose(-BACK_1_IN, 0, 0);                        // backwards = -x
-        Pose left  = new Pose(-BACK_1_IN, LEFT_IN, 0);                  // left = +y
-        Pose back2 = new Pose(-BACK_1_IN - BACK_2_IN, LEFT_IN, 0);      // backwards again
-        Pose left2 = new Pose(-BACK_1_IN - BACK_2_IN, LEFT_IN + LEFT_2_IN, 0);             // left = +y
-        Pose back3 = new Pose(-BACK_1_IN - BACK_2_IN - BACK_3_IN, LEFT_IN + LEFT_2_IN, 0); // backwards = -x
-        Pose left3 = new Pose(-BACK_1_IN - BACK_2_IN - BACK_3_IN, LEFT_IN + 2 * LEFT_2_IN, 0); // left again, same distance as LEFT_2_IN
-        Pose fwd   = new Pose(-BACK_1_IN - BACK_2_IN - BACK_3_IN + FORWARD_IN, LEFT_IN + 2 * LEFT_2_IN, 0); // forwards = +x
+        Pose left = new Pose(-BACK_1_IN, -LEFT_IN, 0);                 // right = -y
+        Pose back2 = new Pose(-BACK_1_IN - BACK_2_IN, -LEFT_IN, 0);     // backwards again
+        Pose left2 = new Pose(-BACK_1_IN - BACK_2_IN - LEFT_2_IN, -LEFT_IN, 0);                        // backwards = -x
+        Pose back3 = new Pose(-BACK_1_IN - BACK_2_IN - LEFT_2_IN, -LEFT_IN - BACK_3_IN, 0);             // right = -y
+        Pose left3 = new Pose(-BACK_1_IN - BACK_2_IN - LEFT_2_IN, -LEFT_IN - BACK_3_IN, 0);             // hold right position
+        Pose fwd = new Pose(-BACK_1_IN - BACK_2_IN - LEFT_2_IN - FORWARD_IN, -LEFT_IN - BACK_3_IN, 0); // backwards again = -x
 
         follower.setPose(start);
         follower.update();
@@ -121,22 +123,23 @@ public abstract class auto_base extends LinearOpMode {
         // 2) Backwards
         moveTo(start, back1);
 
-        // 3) Left
+        // 3) Right
         moveTo(back1, left);
+
 
         // 4) Backwards again
         moveTo(left, back2);
 
-        // 5) Left a bit more
+        // 5) Backwards
         moveTo(back2, left2);
 
-        // 6) Backwards a bit
+        // 6) Right
         moveTo(left2, back3);
 
-        // 7) Left again, same distance as step 5
+        // 7) Settle at right position
         moveTo(back3, left3);
 
-        // 8) Forwards a bit (park)
+        // 8) Backwards again (park)
         moveTo(left3, fwd);
 
         // Hold the parking spot until auto ends
@@ -156,9 +159,9 @@ public abstract class auto_base extends LinearOpMode {
     // ---- Init tuning (gamepad1, no extra libraries) ----
 
     /**
-     * Runs during init until Start is pressed.
-     * Dpad up/down: choose a value. Dpad left/right: lower/raise it.
-     * Hold left bumper for 5x bigger steps.
+     * - Runs during init until Start is pressed.
+     * - Dpad up/down: choose a value. Dpad left/right: lower/raise it.
+     * - Hold left bumper for 5x bigger steps.
      */
     private void tuneDuringInit() {
         String[] names = {"Back 1 (in)", "Left (in)", "Back 2 (in)", "Left 2 (in)", "Back 3 (in)", "Forward (in)", "Drive speed"};
@@ -178,16 +181,33 @@ public abstract class auto_base extends LinearOpMode {
             if (dir != 0) {
                 double mult = gamepad1.left_bumper ? 5 : 1;
                 switch (sel) {
-                    case 0: BACK_1_IN = Math.max(0, BACK_1_IN + dir * 1.0 * mult); break;
-                    case 1: LEFT_IN   = Math.max(0, LEFT_IN   + dir * 1.0 * mult); break;
-                    case 2: BACK_2_IN = Math.max(0, BACK_2_IN + dir * 1.0 * mult); break;
-                    case 3: LEFT_2_IN = Math.max(0, LEFT_2_IN + dir * 1.0 * mult); break;
-                    case 4: BACK_3_IN = Math.max(0, BACK_3_IN + dir * 1.0 * mult); break;
-                    case 5: FORWARD_IN = Math.max(0, FORWARD_IN + dir * 1.0 * mult); break;
-                    case 6: DRIVE_SPEED = Math.min(1.0, Math.max(0.1, DRIVE_SPEED + dir * 0.05 * mult)); break;
+                    case 0:
+                        BACK_1_IN = Math.max(0, BACK_1_IN + dir * 1.0 * mult);
+                        break;
+                    case 1:
+                        LEFT_IN = Math.max(0, LEFT_IN + dir * 1.0 * mult);
+                        break;
+                    case 2:
+                        BACK_2_IN = Math.max(0, BACK_2_IN + dir * 1.0 * mult);
+                        break;
+                    case 3:
+                        LEFT_2_IN = Math.max(0, LEFT_2_IN + dir * 1.0 * mult);
+                        break;
+                    case 4:
+                        BACK_3_IN = Math.max(0, BACK_3_IN + dir * 1.0 * mult);
+                        break;
+                    case 5:
+                        FORWARD_IN = Math.max(0, FORWARD_IN + dir * 1.0 * mult);
+                        break;
+                    case 6:
+                        DRIVE_SPEED = Math.min(1.0, Math.max(0.1, DRIVE_SPEED + dir * 0.05 * mult));
+                        break;
                 }
             }
-            lastUp = up; lastDown = down; lastLeft = left; lastRight = right;
+            lastUp = up;
+            lastDown = down;
+            lastLeft = left;
+            lastRight = right;
 
             double[] vals = {BACK_1_IN, LEFT_IN, BACK_2_IN, LEFT_2_IN, BACK_3_IN, FORWARD_IN, DRIVE_SPEED};
             telemetry.addLine("Ready. 4 preloaded, gate closed.");
@@ -202,7 +222,9 @@ public abstract class auto_base extends LinearOpMode {
 
     // ---- Loop helper ----
 
-    /** One loop step: Pedro update plus the gate hold. Use in every wait loop. */
+    /**
+     * One loop step: Pedro update plus the gate hold. Use in every wait loop.
+     */
     private void tick() {
         follower.update();
         enforceGate();
@@ -210,7 +232,9 @@ public abstract class auto_base extends LinearOpMode {
 
     // ---- Movement helpers (all keep tick() running) ----
 
-    /** Follow a straight line, then keep holding the end point. */
+    /**
+     * Follow a straight line, then keep holding the end point.
+     */
     private void moveTo(Pose from, Pose to) {
         if (!opModeIsActive()) return;
         if (Math.hypot(to.x() - from.x(), to.y() - from.y()) >= 1) {
@@ -241,7 +265,9 @@ public abstract class auto_base extends LinearOpMode {
         holdFor(SETTLE_MS);
     }
 
-    /** Wait while actively holding position (use instead of sleep). */
+    /**
+     * Wait while actively holding position (use instead of sleep).
+     */
     private void holdFor(long ms) {
         ElapsedTime timer = new ElapsedTime();
         while (opModeIsActive() && timer.milliseconds() < ms) {
@@ -291,7 +317,9 @@ public abstract class auto_base extends LinearOpMode {
         feedAllBalls(shotRpm);
     }
 
-    /** Brief reverse of flywheel and intake right before shooting. */
+    /**
+     * Brief reverse of flywheel and intake right before shooting.
+     */
     private void reversePulse() {
         // Let a spinning flywheel coast down first so it isn't slammed into reverse
         shoot.setVelocity(0);
@@ -315,9 +343,9 @@ public abstract class auto_base extends LinearOpMode {
     }
 
     /**
-     * Auto shot ending. The gate stays closed through the reverse pulse and spin-up.
-     * Then: gate open -> run intake (and transfer) continuously for AUTO_FEED_MS (with stacking boost)
-     * -> stop flywheel -> close gate.
+     * - Auto shot ending. The gate stays closed through the reverse pulse and spin-up.
+     * - Then: gate open -> run intake (and transfer) continuously for AUTO_FEED_MS (with stacking boost)
+     * - -> stop flywheel -> close gate.
      */
     private void feedAllBalls(double baseRpm) {
         boostCount = 0;
@@ -344,7 +372,9 @@ public abstract class auto_base extends LinearOpMode {
         waitForGate();
     }
 
-    /** One step of the stacking boost logic. Call every loop while balls are being fed. */
+    /**
+     * One step of the stacking boost logic. Call every loop while balls are being fed.
+     */
     private void stackBoost(double baseRpm) {
         double curRpm = baseRpm * (1 + (tele_base.RECOVERY_BOOST - 1) * boostCount);
         double curTps = fns.convert_rpm_to_tps(curRpm);
@@ -363,13 +393,17 @@ public abstract class auto_base extends LinearOpMode {
 
     // ---- Gate (same hold logic as tele_base) ----
 
-    /** Open the gate and remember its target so it can be held there. */
+    /**
+     * Open the gate and remember its target so it can be held there.
+     */
     private void openGate() {
         fns.lift_gate(false, gate, intake);
         captureGateTarget();
     }
 
-    /** Close the gate and remember its target so it can be held there. */
+    /**
+     * Close the gate and remember its target so it can be held there.
+     */
     private void closeGate() {
         fns.close_gate(gate);
         captureGateTarget();
@@ -380,15 +414,21 @@ public abstract class auto_base extends LinearOpMode {
         gateHold = true;
     }
 
-    /** Called every loop: keeps the gate driving to its commanded position at hold power. */
+    /**
+     * Called every loop: keeps the gate driving to its commanded position at hold power.
+     */
     private void enforceGate() {
         if (!gateHold) return;
         if (gate.getTargetPosition() != gateHoldTarget) gate.setTargetPosition(gateHoldTarget);
-        if (gate.getMode() != DcMotor.RunMode.RUN_TO_POSITION) gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        if (Math.abs(gate.getPower() - tele_base.GATE_HOLD_POWER) > 0.001) gate.setPower(tele_base.GATE_HOLD_POWER);
+        if (gate.getMode() != DcMotor.RunMode.RUN_TO_POSITION)
+            gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        if (Math.abs(gate.getPower() - tele_base.GATE_HOLD_POWER) > 0.001)
+            gate.setPower(tele_base.GATE_HOLD_POWER);
     }
 
-    /** Waits for a RUN_TO_POSITION gate move to finish (or time out). */
+    /**
+     * Waits for a RUN_TO_POSITION gate move to finish (or time out).
+     */
     private void waitForGate() {
         ElapsedTime t = new ElapsedTime();
         while (opModeIsActive() && gate.isBusy() && t.milliseconds() < tele_base.GATE_MOVE_TIMEOUT_MS) {
