@@ -8,6 +8,7 @@ import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -18,29 +19,44 @@ public abstract class auto_base extends LinearOpMode {
     ftc_2025_functions fns = new ftc_2025_functions();
 
     // ---- Route, in inches from the start spot (+x forward, +y left) ----
-    // Measure these with the "Auto Measure" OpMode.
-    static final double SHOOT_X = 6;    // small drive forward to the shooting spot
-    static final double SIDE_Y  = 12;   // step left, short of the flower
-    static final double PARK_X  = 48;   // forward until beside the parking zone
-    static final double PARK_Y  = 36;   // left into the parking zone
+    // The robot shoots from the start spot first, then drives:
+    // backwards a bit -> left a bit -> backwards again -> left a bit -> backwards a bit -> left a bit again (park).
+    // Adjust these during init with gamepad1 (see tuneDuringInit): dpad up/down picks a value,
+    // dpad left/right changes it. These are only the starting defaults.
+    static double BACK_1_IN = 12;   // backwards after the shot
+    static double LEFT_IN   = 24;   // then left
+    static double BACK_2_IN = 24;   // then backwards again
+    static double LEFT_2_IN = 12;   // then left a bit more (also used for the final left move)
+    static double BACK_3_IN = 12;   // then backwards a bit
+
+    // ---- Shot: uses the same tuned values as the A button in tele_base ----
+    // Feed time, reverse pulse, recovery boost and gate hold are read straight from tele_base
+    // (tele_base.AUTO_FEED_MS, REVERSE_MS, RECOVERY_BOOST, GATE_HOLD_POWER, ...),
+    // so retuning them in tele_base retunes auto too.
+    static double  SHOT_RPM_OFFSET     = 50.0;   // tele autoShoot: table rpm minus 50
+    static boolean SHOOT_IF_AIM_FAILS  = true;   // false = skip the shot like teleop does
 
     // ---- Other tunables ----
-    static final double DRIVE_SPEED       = 0.6;
-    static final double DEPOL_RETRACTED   = 0.1;
-    static final long   SETTLE_MS         = 200;
-    static final long   MOVE_TIMEOUT_MS   = 4000;
-    static final long   FEED_MS           = 2000;   // gate open + intake on, long enough for all 4
-    static final long   GATE_TIMEOUT_MS   = 1500;
-    static final long   SPINUP_TIMEOUT_MS = 2000;
-    static final double PRESPIN_SCALE     = 0.95;
+    static double DRIVE_SPEED       = 0.6;       // also adjustable during init
+    static double DEPOL_RETRACTED   = 0.1;
+    static long   SETTLE_MS         = 200;
+    static long   MOVE_TIMEOUT_MS   = 4000;
+    static long   SPINUP_TIMEOUT_MS = 2000;
 
     private Follower follower;
     private DcMotor[] drive;
     private DcMotorEx shoot;
     private DcMotor intake, gate;
     private Limelight lime;
-    private double powerAdj;
     private String aimStatus = "not run";
+
+    // Stacking recovery boost state (same logic as tele_base)
+    private int boostCount = 0;
+    private boolean boostArmed = false;
+
+    // Gate hold state (same logic as tele_base): gate target is re-asserted every loop
+    private boolean gateHold = false;
+    private int gateHoldTarget = 0;
 
     /** true = blue alliance, false = red. */
     protected abstract boolean isBlue();
@@ -71,53 +87,56 @@ public abstract class auto_base extends LinearOpMode {
                 frontLeft, frontRight, backLeft, backRight, shoot, intake, gate);
         follower = Constants.create(hardwareMap);   // created last so Pedro's motor directions apply
 
-        powerAdj = fns.adjust_power(battery.getVoltage(), telemetry);
+        // Feeding now runs at full power like teleop's auto-feed, so the result isn't stored
+        fns.adjust_power(battery.getVoltage(), telemetry);
 
-        telemetry.addLine("Ready. 4 preloaded, gate closed.");
-        telemetry.addData("Alliance", isBlue() ? "BLUE" : "RED");
-        telemetry.update();
-
-        waitForStart();
+        tuneDuringInit();   // adjust the route with gamepad1 until Start is pressed
         if (isStopRequested()) return;
 
         fns.zero_gate(gate);
+        closeGate();   // start holding the gate closed (same as teleop's gate hold)
         depol1.setPosition(DEPOL_RETRACTED);
         depol2.setPosition(DEPOL_RETRACTED);
 
-        Pose start      = new Pose(0, 0, 0);
-        Pose shootSpot  = new Pose(SHOOT_X, 0, 0);
-        Pose sideSpot   = new Pose(SHOOT_X, SIDE_Y, 0);
-        Pose besidePark = new Pose(PARK_X, SIDE_Y, 0);
-        Pose park       = new Pose(PARK_X, PARK_Y, 0);
+        // Built after start so Dashboard edits made during init are picked up
+        Pose start = new Pose(0, 0, 0);
+        Pose back1 = new Pose(-BACK_1_IN, 0, 0);                        // backwards = -x
+        Pose left  = new Pose(-BACK_1_IN, LEFT_IN, 0);                  // left = +y
+        Pose back2 = new Pose(-BACK_1_IN - BACK_2_IN, LEFT_IN, 0);      // backwards again
+        Pose left2 = new Pose(-BACK_1_IN - BACK_2_IN, LEFT_IN + LEFT_2_IN, 0);             // left = +y
+        Pose back3 = new Pose(-BACK_1_IN - BACK_2_IN - BACK_3_IN, LEFT_IN + LEFT_2_IN, 0); // backwards = -x
+        Pose left3 = new Pose(-BACK_1_IN - BACK_2_IN - BACK_3_IN, LEFT_IN + 2 * LEFT_2_IN, 0); // left again, same distance as LEFT_2_IN
 
         follower.setPose(start);
         follower.update();
 
-        // Spin up while driving so the first shot is quicker
-        fns.set_shooter_speed(fns.near_shot_shooter_rpm * PRESPIN_SCALE,
-                false, shoot, telemetry, gamepad1);
-
-        // 1) Forward a little
-        moveTo(start, shootSpot);
-
-        // 2) Auto aim and shoot all 4
-        aimAndShoot(shootSpot);
-        turnTo(shootSpot);   // face the starting direction again
+        // 1) Auto aim and shoot all 4 right from the start spot, before any driving
+        aimAndShoot(start);
+        turnTo(start);   // face the starting direction again
         shoot.setVelocity(0);
         shoot.setPower(0);
 
-        // 3) Left a bit, clear of the flower
-        moveTo(shootSpot, sideSpot);
+        // 2) Backwards
+        moveTo(start, back1);
 
-        // 4) Forward until beside the parking zone
-        moveTo(sideSpot, besidePark);
+        // 3) Left
+        moveTo(back1, left);
 
-        // 5) Left into the parking zone
-        moveTo(besidePark, park);
+        // 4) Backwards again
+        moveTo(left, back2);
+
+        // 5) Left a bit more
+        moveTo(back2, left2);
+
+        // 6) Backwards a bit
+        moveTo(left2, back3);
+
+        // 7) Left again, same distance as step 5 (park)
+        moveTo(back3, left3);
 
         // Hold the parking spot until auto ends
         while (opModeIsActive()) {
-            follower.update();
+            tick();
             telemetry.addData("Aim", aimStatus);
             telemetry.addData("Pose", "%.1f, %.1f, %.0f deg", follower.pose().x(),
                     follower.pose().y(), Math.toDegrees(follower.pose().heading()));
@@ -129,7 +148,61 @@ public abstract class auto_base extends LinearOpMode {
         shoot.setPower(0);
     }
 
-    // ---- Movement helpers (all keep follower.update() running) ----
+    // ---- Init tuning (gamepad1, no extra libraries) ----
+
+    /**
+     * Runs during init until Start is pressed.
+     * Dpad up/down: choose a value. Dpad left/right: lower/raise it.
+     * Hold left bumper for 5x bigger steps.
+     */
+    private void tuneDuringInit() {
+        String[] names = {"Back 1 (in)", "Left (in)", "Back 2 (in)", "Left 2 (in)", "Back 3 (in)", "Drive speed"};
+        int sel = 0;
+        boolean lastUp = false, lastDown = false, lastLeft = false, lastRight = false;
+
+        while (!isStarted() && !isStopRequested()) {
+            boolean up = gamepad1.dpad_up, down = gamepad1.dpad_down;
+            boolean left = gamepad1.dpad_left, right = gamepad1.dpad_right;
+
+            if (up && !lastUp) sel = (sel + names.length - 1) % names.length;
+            if (down && !lastDown) sel = (sel + 1) % names.length;
+
+            int dir = 0;
+            if (right && !lastRight) dir = 1;
+            if (left && !lastLeft) dir = -1;
+            if (dir != 0) {
+                double mult = gamepad1.left_bumper ? 5 : 1;
+                switch (sel) {
+                    case 0: BACK_1_IN = Math.max(0, BACK_1_IN + dir * 1.0 * mult); break;
+                    case 1: LEFT_IN   = Math.max(0, LEFT_IN   + dir * 1.0 * mult); break;
+                    case 2: BACK_2_IN = Math.max(0, BACK_2_IN + dir * 1.0 * mult); break;
+                    case 3: LEFT_2_IN = Math.max(0, LEFT_2_IN + dir * 1.0 * mult); break;
+                    case 4: BACK_3_IN = Math.max(0, BACK_3_IN + dir * 1.0 * mult); break;
+                    case 5: DRIVE_SPEED = Math.min(1.0, Math.max(0.1, DRIVE_SPEED + dir * 0.05 * mult)); break;
+                }
+            }
+            lastUp = up; lastDown = down; lastLeft = left; lastRight = right;
+
+            double[] vals = {BACK_1_IN, LEFT_IN, BACK_2_IN, LEFT_2_IN, BACK_3_IN, DRIVE_SPEED};
+            telemetry.addLine("Ready. 4 preloaded, gate closed.");
+            telemetry.addData("Alliance", isBlue() ? "BLUE" : "RED");
+            telemetry.addLine("Dpad up/down = select, left/right = change (LB = x5)");
+            for (int i = 0; i < names.length; i++) {
+                telemetry.addData((i == sel ? "> " : "  ") + names[i], "%.2f", vals[i]);
+            }
+            telemetry.update();
+        }
+    }
+
+    // ---- Loop helper ----
+
+    /** One loop step: Pedro update plus the gate hold. Use in every wait loop. */
+    private void tick() {
+        follower.update();
+        enforceGate();
+    }
+
+    // ---- Movement helpers (all keep tick() running) ----
 
     /** Follow a straight line, then keep holding the end point. */
     private void moveTo(Pose from, Pose to) {
@@ -141,7 +214,7 @@ public abstract class auto_base extends LinearOpMode {
             follower.follow(path);
             ElapsedTime timer = new ElapsedTime();
             do {
-                follower.update();
+                tick();
             } while (opModeIsActive() && follower.isBusy()
                     && timer.milliseconds() < MOVE_TIMEOUT_MS);
         }
@@ -154,7 +227,7 @@ public abstract class auto_base extends LinearOpMode {
         ElapsedTime timer = new ElapsedTime();
         double error;
         do {
-            follower.update();
+            tick();
             double diff = target.heading() - follower.pose().heading();
             error = Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)));
         } while (opModeIsActive() && error > Math.toRadians(2)
@@ -166,14 +239,15 @@ public abstract class auto_base extends LinearOpMode {
     private void holdFor(long ms) {
         ElapsedTime timer = new ElapsedTime();
         while (opModeIsActive() && timer.milliseconds() < ms) {
-            follower.update();
+            tick();
         }
     }
 
-    // ---- Vision and shooting ----
+    // ---- Vision and shooting (mirrors tele_base.autoShoot) ----
 
     private void aimAndShoot(Pose spot) {
         if (!opModeIsActive()) return;
+        intake.setPower(0);
 
         // Release Pedro's hold the same way teleop does, then run the teleop auto aim
         follower.manual(ManualDrive.fieldCentric(0, 0, 0, 0));
@@ -181,51 +255,130 @@ public abstract class auto_base extends LinearOpMode {
         ftc_2025_functions.AimResultPair result = fns.auto_aim(
                 isBlue(), true, drive[0], drive[1], drive[2], drive[3],
                 lime, telemetry, gamepad1);
-        aimStatus = result.isSuccess() ? "OK" : "FAILED, tags seen: " + lime.getTagCount();
+        boolean aimed = result.isSuccess();
+        aimStatus = aimed ? "OK" : "FAILED, tags seen: " + lime.getTagCount();
         follower.update();
 
         // Keep the aimed heading, but return to the spot if aiming or a push moved us
         follower.hold(new Pose(spot.x(), spot.y(), follower.pose().heading()));
         holdFor(SETTLE_MS);
 
+        if (!aimed && !SHOOT_IF_AIM_FAILS) return;
+
         double dist = fns.get_dist_safe(lime, true);
-        double rpm = fns.rpm_for_distance(dist);
+        double shotRpm = Math.max(0, fns.rpm_for_distance(dist) - SHOT_RPM_OFFSET);
         telemetry.addData("Aim", aimStatus);
-        telemetry.addData("Shot dist / rpm", "%.2f / %.0f", dist, rpm);
+        telemetry.addData("Shot dist / rpm", "%.2f / %.0f", dist, shotRpm);
         telemetry.update();
 
-        shootAll(rpm);
-    }
+        reversePulse();   // brief reverse right before shooting, like teleop
+        fns.set_shooter_speed(shotRpm, true, shoot, telemetry, gamepad1);
 
-    /** Spin up, open the gate once, run the intake until all pollens are fed, then close. */
-    private void shootAll(double rpm) {
-        intake.setPower(0);
-        fns.set_shooter_speed(rpm, false, shoot, telemetry, gamepad1);
-
-        double targetTps = fns.convert_rpm_to_tps(rpm);
+        // Make sure the flywheel is up to speed before the gate opens
+        double targetTps = fns.convert_rpm_to_tps(shotRpm);
         ElapsedTime timer = new ElapsedTime();
         while (opModeIsActive() && shoot.getVelocity() < 0.95 * targetTps
                 && timer.milliseconds() < SPINUP_TIMEOUT_MS) {
-            follower.update();
+            tick();
         }
 
-        fns.lift_gate(false, gate, intake);
-        timer.reset();
-        while (opModeIsActive() && gate.isBusy() && timer.milliseconds() < GATE_TIMEOUT_MS) {
-            follower.update();
-        }
+        feedAllBalls(shotRpm);
+    }
 
-        double feedPower = fns.shoot_trigger_intake_pwr * powerAdj;
-        timer.reset();
-        while (opModeIsActive() && timer.milliseconds() < FEED_MS) {
+    /** Brief reverse of flywheel and intake right before shooting. */
+    private void reversePulse() {
+        // Let a spinning flywheel coast down first so it isn't slammed into reverse
+        shoot.setVelocity(0);
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && Math.abs(shoot.getVelocity()) > 100
+                && t.milliseconds() < tele_base.REVERSE_SETTLE_MS) {
+            tick();
+        }
+        shoot.setPower(0);
+        shoot.setDirection(DcMotorSimple.Direction.REVERSE);
+        shoot.setPower(tele_base.REVERSE_SHOOT_POWER);
+        intake.setPower(-tele_base.REVERSE_INTAKE_POWER);
+        t.reset();
+        while (opModeIsActive() && t.milliseconds() < tele_base.REVERSE_MS) {
+            tick();
+        }
+        shoot.setPower(0);
+        shoot.setVelocity(0);
+        shoot.setDirection(DcMotorSimple.Direction.FORWARD);
+        intake.setPower(0);
+    }
+
+    /** Open the gate once and run the intake for AUTO_FEED_MS so every ball gets fed, with stacking boost. */
+    private void feedAllBalls(double baseRpm) {
+        boostCount = 0;
+        boostArmed = false;
+
+        openGate();
+        waitForGate();
+
+        double feedPower = 1.0;   // maximum intake power while auto-feeding, same as teleop
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && t.milliseconds() < tele_base.AUTO_FEED_MS) {
             intake.setPower(feedPower);
-            follower.update();
+            tick();
+            stackBoost(baseRpm);
         }
 
         intake.setPower(0);
+        boostCount = 0;
+        boostArmed = false;
+        closeGate();
+        waitForGate();
+    }
+
+    /** One step of the stacking boost logic. Call every loop while balls are being fed. */
+    private void stackBoost(double baseRpm) {
+        double curRpm = baseRpm * (1 + (tele_base.RECOVERY_BOOST - 1) * boostCount);
+        double curTps = fns.convert_rpm_to_tps(curRpm);
+        double vel = shoot.getVelocity();
+        if (boostArmed) {
+            if (vel < tele_base.DIP_FRACTION * curTps && boostCount < tele_base.MAX_BOOST_STEPS) {
+                boostCount++;
+                fns.set_shooter_speed(baseRpm * (1 + (tele_base.RECOVERY_BOOST - 1) * boostCount),
+                        false, shoot, telemetry, gamepad1);
+                boostArmed = false;
+            }
+        } else if (vel >= tele_base.RECOVER_FRACTION * curTps) {
+            boostArmed = true;   // only start watching for a dip once the flywheel is up to speed
+        }
+    }
+
+    // ---- Gate (same hold logic as tele_base) ----
+
+    /** Open the gate and remember its target so it can be held there. */
+    private void openGate() {
+        fns.lift_gate(false, gate, intake);
+        captureGateTarget();
+    }
+
+    /** Close the gate and remember its target so it can be held there. */
+    private void closeGate() {
         fns.close_gate(gate);
-        timer.reset();
-        while (opModeIsActive() && gate.isBusy() && timer.milliseconds() < GATE_TIMEOUT_MS) {
+        captureGateTarget();
+    }
+
+    private void captureGateTarget() {
+        gateHoldTarget = gate.getTargetPosition();
+        gateHold = true;
+    }
+
+    /** Called every loop: keeps the gate driving to its commanded position at hold power. */
+    private void enforceGate() {
+        if (!gateHold) return;
+        if (gate.getTargetPosition() != gateHoldTarget) gate.setTargetPosition(gateHoldTarget);
+        if (gate.getMode() != DcMotor.RunMode.RUN_TO_POSITION) gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        if (Math.abs(gate.getPower() - tele_base.GATE_HOLD_POWER) > 0.001) gate.setPower(tele_base.GATE_HOLD_POWER);
+    }
+
+    /** Waits for a RUN_TO_POSITION gate move to finish (or time out). */
+    private void waitForGate() {
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && gate.isBusy() && t.milliseconds() < tele_base.GATE_MOVE_TIMEOUT_MS) {
             follower.update();
         }
     }

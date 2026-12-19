@@ -19,7 +19,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Initialization
     public double init_gate_lift_pwr = -0.2;
-    public int gate_closed_position = 95;    // resting closed position, a bit above the hard stop (0)
+    public int gate_closed_position = 85;    // resting closed position, a bit above the hard stop (0)
     public int gate_up_position  = 370;      // open position
 
     public double near_shot_shooter_rpm = 2500;
@@ -41,7 +41,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // --------------- Shot table (near shots) --------------
     // Reported distance -> flywheel rpm to COMMAND (the final number, so no SHOOTER_SCALE on top).
-    // "Reported distance" = what Limelight.getDistance() returns (meters), NOT a tape measure:
+    // "Reported distance" = what Limelight.getDistance() returns v (meters), NOT a tape measure:
     // calibrate against the Distance line in telemetry so any constant scale error cancels out.
     // Rules: same length, distances strictly ascending. Below the first entry / above the last
     // entry the rpm is held flat. These are SEEDED from the old formula; replace with measured values.
@@ -49,7 +49,7 @@ public class ftc_2025_functions extends LinearOpMode {
     // near_shot_shooter_rpm, so keep the counts equal (and use "." not "," in the numbers).
     public double[] shot_table_dist_m = { 1.3, 1.35, 1.45, 1.5, 1.55, 1.60}; // (dist in meters, )
     // rpm values: previous table {2891, 2278, 2131, 2170, 2180, 2185} plus 300ish
-    public double[] shot_table_rpm    = {2361, 2438, 2431, 2440, 2460, 2505};
+    public double[] shot_table_rpm    = {2281, 2338, 2331, 2340, 2360, 2405};
     public double shot_rpm_trim = 0;         // D-pad up/down adds to this; applied on top of the table
     public double shot_rpm_hard_cap = 6000;  // never command more than this, whatever the table + trim say
     public double min_shot_dist_m = 1.3;    // never shoot closer than this (meters, reported distance)

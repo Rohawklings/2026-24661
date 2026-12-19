@@ -46,7 +46,7 @@ public abstract class tele_base extends LinearOpMode {
 
     // A-button auto-shot: pre-shot reverse pulse and feeding
     static final boolean CUSTOM_AUTO_FEED = true;   // false = go back to make_near_shot
-    static final long    AUTO_FEED_MS     = 4000;   // flywheel + intake run time so all 4 shoot
+    static final long    AUTO_FEED_MS     = 6000;   // flywheel + intake run time so all 4 shoot
     static final long    REVERSE_MS       = 1000;   // reverse flywheel + intake right before shooting
     static final long    REVERSE_SETTLE_MS = 500;   // max wait for a spinning flywheel to coast down first
     static final double  REVERSE_SHOOT_POWER  = 0.3;
