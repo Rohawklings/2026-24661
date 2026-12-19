@@ -277,7 +277,7 @@ public abstract class tele_base extends LinearOpMode {
                 spit_shooter(Shoot);
                 stickIdleTimer.reset();
             }
-            if (faceReady(FACE_X, faceNow) || manualZeroState == 1) zeroGate(Gate, Intake, gateEx, power_adj);
+            if (faceReady(FACE_X, faceNow))  homeGate(Gate, Intake, gateEx, depollinator,depollinator2, power_adj);;
 
             if (gamepad1.dpadDownWasPressed()) {
                 adjustShooterRpm(-50, "dpad-down");

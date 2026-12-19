@@ -14,7 +14,7 @@ import java.util.List;
 
 public class ftc_2025_functions extends LinearOpMode {
     // --------------- Constants --------------
-    public double pidf_p = 150;
+    public double pidf_p = 85;//150
     public double pidf_f = 16.8;
 
     // Initialization
@@ -47,9 +47,11 @@ public class ftc_2025_functions extends LinearOpMode {
     // entry the rpm is held flat. These are SEEDED from the old formula; replace with measured values.
     // If the two arrays are not the same length, rpm_for_distance silently falls back to
     // near_shot_shooter_rpm, so keep the counts equal (and use "." not "," in the numbers).
+    public double shot_scale=1.01;
     public double[] shot_table_dist_m = { 1.3, 1.35, 1.45, 1.5, 1.55, 1.60}; // (dist in meters, )
     // rpm values: previous table {2891, 2278, 2131, 2170, 2180, 2185} plus 300ish
-    public double[] shot_table_rpm    = {2181, 2238, 2241, 2340, 2240, 2305};
+    public double[] shot_table_rpm    = {2181*shot_scale, 2238*shot_scale, 2241*shot_scale, 2340*shot_scale, 2240*shot_scale, 2305*shot_scale};
+
     public double shot_rpm_trim = 0;         // D-pad up/down adds to this; applied on top of the table
     public double shot_rpm_hard_cap = 6000;  // never command more than this, whatever the table + trim say
     public double min_shot_dist_m = 1.3;    // never shoot closer than this (meters, reported distance)
