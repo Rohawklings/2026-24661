@@ -34,7 +34,7 @@ public abstract class tele_base extends LinearOpMode {
     private volatile boolean abortRequested = false;
 
     public double max_drive_power = 0.70001;
-    static final double SHOOTER_SCALE = 0.3;
+    static final double SHOOTER_SCALE = 0.85;
 
     // Recovery boost: each time a ball drops the flywheel speed, the target rpm goes up another step.
     static final double RECOVERY_BOOST   = 1.04;   // +4% of base rpm per ball fired (stacks)
