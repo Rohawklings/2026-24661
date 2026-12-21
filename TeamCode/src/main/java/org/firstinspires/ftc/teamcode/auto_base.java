@@ -21,14 +21,15 @@ public abstract class auto_base extends LinearOpMode {
     // ---- Route, in inches from the start spot (+x forward, +y left) ----
     // The robot shoots from the start spot first, then drives:
     // backwards a bit -> right a bit -> backwards again -> backwards -> right -> backwards again.
-    // Adjust these during init with gamepad1 (see tuneDuringInit): dpad up/d own picks a value,
+    // Adjust these during init with gamepad1 (see tuneDuringInit): dpad up/down picks a value,
     // dpad left/right changes it. These are only the starting defaults.
     static double BACK_1_IN = 12;   // backwards after the shot
     static double LEFT_IN = 38;   // then right (-y)
     static double BACK_2_IN = 24;   // then backwards again
     static double LEFT_2_IN = 12;   // backwards distance before going right
     static double BACK_3_IN = 12;   // right distance (-y)
-    static double FORWARD_IN = 29;   // backwards distance after going right (-x)
+    static double FORWARD_IN = 33;   // backwards distance after going right (-x)
+
 
     // ---- Shot: uses the same tuned values as the A button in tele_base ----
     // Feed time, reverse pulse, recovery boost and gate hold are read straight from tele_base

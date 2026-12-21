@@ -10,7 +10,8 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /** Push the robot by hand and read how far it is from where you pressed start. */
 @TeleOp(name = "Auto Measure", group = "Tuning")
-public class auto_measure extends LinearOpMode {
+public class
+auto_measure extends LinearOpMode {
     @Override
     public void runOpMode() {
         Follower follower = Constants.create(hardwareMap);

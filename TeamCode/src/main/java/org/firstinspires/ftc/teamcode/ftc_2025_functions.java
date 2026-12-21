@@ -33,7 +33,7 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Anti-hang limits
     public double shooter_rpm_tolerance = 0.0075;     // within 0.75% of target counts as "at speed"
-    public long shooter_wait_timeout_ms = 2500;     // give up waiting for flywheel after this
+    public long shooter_wait_timeout_ms = 1500;     // give up waiting for flywheel after this
     public long gate_move_timeout_ms = 1500;        // give up waiting for gate after this
     public long lime_read_timeout_ms = 300;         // give up on a limelight reading after this
     public long max_aim_ms = 6000;                  // total time cap for one auto_aim call
@@ -50,7 +50,7 @@ public class ftc_2025_functions extends LinearOpMode {
     public double shot_scale=1.01;
     public double[] shot_table_dist_m = { 1.3, 1.35, 1.45, 1.5, 1.55, 1.60}; // (dist in meters, )
     // rpm values: previous table {2891, 2278, 2131, 2170, 2180, 2185} plus 300ish
-    public double[] shot_table_rpm    = {2181*shot_scale, 2238*shot_scale, 2241*shot_scale, 2340*shot_scale, 2240*shot_scale, 2305*shot_scale};
+    public double[] shot_table_rpm    = {2181*shot_scale, 2230*shot_scale, 2241*shot_scale, 2300*shot_scale, 2240*shot_scale, 2290*shot_scale};
 
     public double shot_rpm_trim = 0;         // D-pad up/down adds to this; applied on top of the table
     public double shot_rpm_hard_cap = 6000;  // never command more than this, whatever the table + trim say
@@ -621,7 +621,7 @@ public class ftc_2025_functions extends LinearOpMode {
         }
         // shoot
         Intake.setPower(shoot_trigger_intake_pwr * power_adj);
-        sleep(700);
+        sleep(500);
         Intake.setPower(0);
 
         // close gate
