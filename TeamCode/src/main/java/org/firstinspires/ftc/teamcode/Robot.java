@@ -1,3 +1,5 @@
+package org.firstinspires.ftc.teamcode;
+
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
@@ -42,9 +44,9 @@ public class Robot {
     static final double SHOT_RPM_OFFSET = -50;
 
     // Shot table: Limelight distance (m) -> rpm. Ascending, same length.
-    static final double[] TABLE_DIST_M = {1.3, 1.35, 1.45, 1.5, 1.55, 1.60};
-    static final double[] TABLE_RPM = {2181, 2230, 2241, 2300, 2240, 2290};
-    static final double TABLE_SCALE = 1.01;
+    static double[] TABLE_DIST_M = {1.3, 1.35, 1.45, 1.5, 1.55, 1.60};
+    static double[] TABLE_RPM = {2181, 2230, 2241, 2300, 2240, 2290};
+    static double TABLE_SCALE = 1.01;
     static final double MAX_RPM = 6000;
 
     // Auto aim

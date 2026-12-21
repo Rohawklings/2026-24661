@@ -1,583 +1,337 @@
-
 package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.DcMotor;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.VoltageSensor;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 @TeleOp(name = "Shooter PIDF Tuning", group = "Tuning")
 public class ShooterPIDFTuning extends LinearOpMode {
-
-    // Helper class
-    private final ftc_2025_functions ftc_fns =
-            new ftc_2025_functions();
-
-    // Drive motors
-    private DcMotor frontLeft;
-    private DcMotor frontRight;
-    private DcMotor backLeft;
-    private DcMotor backRight;
-
-    // Mechanisms
-    private DcMotorEx shooter;
-    private DcMotor intake;
-    private DcMotor gate;
-
-    // Limelight
-    private Limelight lime;
-
-    // false = RED, true = BLUE
-    private final boolean BLUE = false;
-
-    // Battery adjustment
-    private double power_adj = 1.0;
-
-    // PIDF values
-    private double P = 150;
-    private double I = 0;
-    private double D = 0;
-    private double F = 16.8;
-
-    // PIDF adjustment step
-    private double step = 1.0;
-
-    // Shooter status
-    private double targetRPM = 0;
-    private boolean shooterRunning = false;
-    private boolean shooting = false;
-
-    // Drive speed
+    private static final boolean BLUE = false;
     private static final double DRIVE_SCALE = 0.8;
-
-    // Intake speed
-    private static final double INTAKE_POWER = 1.0;
-
-    // Four balls per shooting command
     private static final int BALL_COUNT = 4;
+    private static final long FEED_PULSE_MS = 500;
+    private static final long RECOVER_TIMEOUT_MS = 1500;
 
-    // Watchdog
-    private Thread watchdog;
+    // Editable values, in menu order
+    private static final String[] NAMES = {"P", "I", "D", "F", "Target RPM"};
+    private static final double[] STEPS = {1, 0.1, 0.1, 0.1, 50};
+    private static final int P = 0, I = 1, D = 2, F = 3, RPM = 4;
+    private final double[] values = {Robot.PIDF_P, 0, 0, Robot.PIDF_F, 2200};
+    private int selected = 0;
+    private int tableSelected = 0;
+
+    private Robot robot;
+    private boolean spinning = false;
+    private String status = "ready";
+
+    // Spin-up results
+    private final ElapsedTime spinTimer = new ElapsedTime();
+    private double riseMs = -1, peakRpm = 0, averageError = 0;
+
+    // Per-ball results
+    private double lowestRpm = 0;
+    private final double[] dipRpm = new double[BALL_COUNT];
+    private final double[] recoveryMs = new double[BALL_COUNT];
+
+    private final ElapsedTime telemetryTimer = new ElapsedTime();
 
     @Override
     public void runOpMode() {
-
-        // =====================================
-        // HARDWARE INITIALIZATION
-        // =====================================
-
-        frontLeft = hardwareMap.get(
-                DcMotor.class, "LUmotor");
-
-        frontRight = hardwareMap.get(
-                DcMotor.class, "RUmotor");
-
-        backLeft = hardwareMap.get(
-                DcMotor.class, "LBmotor");
-
-        backRight = hardwareMap.get(
-                DcMotor.class, "RBmotor");
-
-        shooter = hardwareMap.get(
-                DcMotorEx.class, "outtake");
-
-        intake = hardwareMap.get(
-                DcMotor.class, "intake");
-
-        gate = hardwareMap.get(
-                DcMotor.class, "transfer");
-
-        // Limelight
-        lime = new Limelight(hardwareMap, 0);
-        lime.setAlliance(2);
-
-        // Configure motor directions and behavior
-        ftc_fns.set_motor_orientations_PIDF_and_zero_power_behavior(
-                frontLeft,
-                frontRight,
-                backLeft,
-                backRight,
-                shooter,
-                intake,
-                gate
-        );
-
-        // Load original PIDF values
-        P = ftc_fns.pidf_p;
-        I = 0;
-        D = 0;
-        F = ftc_fns.pidf_f;
-
+        robot = new Robot(this, BLUE);
+        telemetry.setMsTransmissionInterval(50);
         applyPIDF();
 
-        // Battery voltage
-        VoltageSensor voltageSensor =
-                hardwareMap.voltageSensor.iterator().next();
-
-        power_adj = ftc_fns.adjust_power(
-                voltageSensor.getVoltage(),
-                telemetry
-        );
-
-        // Initial motor states
-        intake.setPower(0);
-        shooter.setVelocity(0);
-
-        tele_red.abort = false;
-
-        telemetry.addLine("SHOOTER PIDF TUNING");
-        telemetry.addData(
-                "Battery",
-                "%.2f V",
-                voltageSensor.getVoltage()
-        );
-
-        telemetry.addData("P", "%.2f", P);
-        telemetry.addData("I", "%.2f", I);
-        telemetry.addData("D", "%.2f", D);
-        telemetry.addData("F", "%.2f", F);
-
-        telemetry.addLine("Press PLAY to begin");
+        telemetry.addData("Battery", "%.2f V", robot.startVoltage);
+        telemetry.addLine("Press PLAY. The gate will home.");
         telemetry.update();
-
         waitForStart();
+        if (isStopRequested()) return;
 
-        if (isStopRequested()) {
-            stopAllMotors();
-            return;
-        }
-
-        // Start abort watchdog
-        startWatchdog();
-
-        // =====================================
-        // MAIN LOOP
-        // =====================================
+        robot.homeGate();
+        robot.onWait = this::sample;   // keeps measuring during aiming and firing
+        Thread watchdog = startWatchdog();
 
         while (opModeIsActive()) {
-
-            if (tele_red.abort) {
-                stopAllMotors();
-                break;
+            if (Robot.abort) {
+                stopAll();
+                status = "ABORTED";
+                if (!gamepad1.start && !gamepad1.back) Robot.abort = false;
+            } else {
+                handleMenu();
+                handleActions();
+                drive();
+                robot.holdGate();
             }
-
-            // ---------------------------------
-            // DRIVE
-            // ---------------------------------
-
-            if (!shooting) {
-                driveBotCentric();
-            }
-
-            // ---------------------------------
-            // INTAKE
-            // ---------------------------------
-
-            if (!shooting) {
-
-                // Left trigger = reverse
-                if (gamepad1.left_trigger > 0.5) {
-                    intake.setPower(-INTAKE_POWER);
-                }
-
-                // START = forward
-                else if (gamepad1.start && !gamepad1.back) {
-                    intake.setPower(INTAKE_POWER);
-                }
-
-                // Neither = stop
-                else {
-                    intake.setPower(0);
-                }
-            }
-
-            // ---------------------------------
-            // PIDF ADJUSTMENTS
-            // ---------------------------------
-
-            // RB = increase step x10
-            if (gamepad1.rightBumperWasPressed()) {
-                step *= 10;
-            }
-
-            // BACK = decrease step /10
-            if (gamepad1.backWasPressed()) {
-                step = Math.max(0.001, step / 10);
-            }
-
-            // D-pad UP
-            if (gamepad1.dpadUpWasPressed()) {
-
-                if (gamepad1.y) {
-                    I += step;
-                } else if (gamepad1.x) {
-                    D += step;
-                } else {
-                    P += step;
-                }
-            }
-
-            // D-pad DOWN
-            if (gamepad1.dpadDownWasPressed()) {
-
-                if (gamepad1.y) {
-                    I -= step;
-                } else if (gamepad1.x) {
-                    D -= step;
-                } else {
-                    P -= step;
-                }
-            }
-
-            // D-pad LEFT = decrease F
-            if (gamepad1.dpadLeftWasPressed()) {
-                F -= step;
-            }
-
-            // D-pad RIGHT = increase F
-            if (gamepad1.dpadRightWasPressed()) {
-                F += step;
-            }
-
-            // B = reset PIDF
-            if (gamepad1.bWasPressed()) {
-                P = 150;
-                I = 0;
-                D = 0;
-                F = 16.8;
-
-                applyPIDF();
-            }
-
-            // R3 = apply PIDF
-            if (gamepad1.rightStickButtonWasPressed()) {
-                applyPIDF();
-            }
-
-            // LB = stop shooter
-            if (gamepad1.leftBumperWasPressed()) {
-                shooter.setVelocity(0);
-                targetRPM = 0;
-                shooterRunning = false;
-            }
-
-            // ---------------------------------
-            // A = AIM + SHOOT ALL FOUR BALLS
-            // ---------------------------------
-
-            if (gamepad1.aWasPressed() && !shooting) {
-
-                shooting = true;
-
-                intake.setPower(0);
-                stopDrive();
-
-                autoAimTestShoot();
-
-                shooting = false;
-            }
-
-            // ---------------------------------
-            // TELEMETRY
-            // ---------------------------------
-
-            double actualRPM =
-                    ftc_fns.convert_tps_to_rpm(
-                            shooter.getVelocity()
-                    );
-
-            telemetry.addLine("===== SHOOTER PIDF =====");
-
-            telemetry.addData("P", "%.3f", P);
-            telemetry.addData("I", "%.3f", I);
-            telemetry.addData("D", "%.3f", D);
-            telemetry.addData("F", "%.3f", F);
-
-            telemetry.addData("Step", "%.4f", step);
-
-            telemetry.addLine("------------------------");
-
-            telemetry.addData("Target RPM", "%.0f", targetRPM);
-            telemetry.addData("Actual RPM", "%.0f", actualRPM);
-
-            if (targetRPM > 0) {
-                telemetry.addData(
-                        "RPM error",
-                        "%.0f",
-                        targetRPM - actualRPM
-                );
-            }
-
-            telemetry.addData("Shooter running", shooterRunning);
-            telemetry.addData("Shooting", shooting);
-
-            telemetry.addLine("------------------------");
-            telemetry.addLine("A = AUTO AIM + SHOOT 4");
-            telemetry.addLine("START = INTAKE FORWARD");
-            telemetry.addLine("LEFT TRIGGER = INTAKE REVERSE");
-            telemetry.addLine("R3 = APPLY PIDF");
-            telemetry.addLine("LEFT STICK = DRIVE");
-            telemetry.addLine("RIGHT STICK X = ROTATE");
-
-            telemetry.update();
-
-            idle();
+            sample();
         }
 
-        if (watchdog != null) {
-            watchdog.interrupt();
+        watchdog.interrupt();
+        stopAll();
+        robot.gate.setPower(0);
+    }
+
+    // ---- Controls ----
+    private void handleMenu() {
+        if (gamepad1.dpadUpWasPressed()) selected = (selected + NAMES.length - 1) % NAMES.length;
+        if (gamepad1.dpadDownWasPressed()) selected = (selected + 1) % NAMES.length;
+
+        int direction = gamepad1.dpadRightWasPressed() ? 1 : gamepad1.dpadLeftWasPressed() ? -1 : 0;
+        if (direction != 0) {
+            double multiplier = gamepad1.right_trigger > 0.5 ? 10 : gamepad1.left_bumper ? 0.1 : 1;
+            values[selected] = Math.max(0, values[selected] + direction * STEPS[selected] * multiplier);
+            applyPIDF();
+            if (spinning) spinUp();
         }
 
-        stopAllMotors();
+        if (gamepad1.bWasPressed()) {
+            values[P] = Robot.PIDF_P;
+            values[I] = 0;
+            values[D] = 0;
+            values[F] = Robot.PIDF_F;
+            applyPIDF();
+            if (spinning) spinUp();
+            status = "PIDF reset";
+        }
+
+        // Shoot table editing
+        int tableDir = gamepad2.dpadUpWasPressed() ? -1 : gamepad2.dpadDownWasPressed() ? 1 : 0;
+        if (tableDir != 0) {
+            tableSelected = (tableSelected + tableDir + Robot.TABLE_RPM.length) % Robot.TABLE_RPM.length;
+        }
+        int rpmDir = gamepad2.dpadRightWasPressed() ? 1 : gamepad2.dpadLeftWasPressed() ? -1 : 0;
+        if (rpmDir != 0) {
+            double step = gamepad2.right_trigger > 0.5 ? 50 : gamepad2.left_bumper ? 1 : 10;
+            Robot.TABLE_RPM[tableSelected] = Math.max(0, Robot.TABLE_RPM[tableSelected] + rpmDir * step);
+            status = "table updated";
+        }
+        if (gamepad2.yWasPressed()) {
+            captureTablePoint();
+        }
+        if (gamepad2.xWasPressed()) {
+            deleteTablePoint();
+        }
     }
 
-    // =====================================
-    // APPLY PIDF
-    // =====================================
+    private void handleActions() {
+        double intakePower = 0;
+        if (gamepad1.left_trigger > 0.5) intakePower = -1;
+        else if (gamepad1.right_bumper) intakePower = 1;
+        robot.intake.setPower(intakePower);
 
-    private void applyPIDF() {
+        // Read all three so no press is left queued
+        boolean toggle = gamepad1.aWasPressed();
+        boolean fire = gamepad1.xWasPressed();
+        boolean aimAndFire = gamepad1.yWasPressed();
 
-        shooter.setVelocityPIDFCoefficients(
-                P, I, D, F
-        );
-
-        // Synchronize helper values
-        ftc_fns.pidf_p = P;
-        ftc_fns.pidf_f = F;
-
-        telemetry.addData(
-                "PIDF APPLIED",
-                "P %.2f I %.2f D %.2f F %.2f",
-                P, I, D, F
-        );
-
-        telemetry.update();
+        if (toggle) {
+            if (spinning) {
+                robot.stopShooter();
+                spinning = false;
+                status = "stopped";
+            } else {
+                spinUp();
+                status = "spinning";
+            }
+        } else if (fire) {
+            stopDrive();
+            fireBalls();
+        } else if (aimAndFire) {
+            stopDrive();
+            status = "aiming";
+            if (robot.aim()) {
+                double dist = robot.targetDistance();
+                values[RPM] = Math.max(0, robot.rpmForDistance(dist) + Robot.SHOT_RPM_OFFSET);
+                spinUp();
+                fireBalls();
+            } else {
+                status = "aim failed";
+            }
+        }
     }
 
-    // =====================================
-    // BOT-CENTRIC MECANUM DRIVE
-    // =====================================
+    private void drive() {
+        double forward = deadband(-gamepad1.left_stick_y);
+        double strafe = deadband(gamepad1.left_stick_x);
+        double turn = deadband(gamepad1.right_stick_x);
+        double scale = DRIVE_SCALE / Math.max(1, Math.abs(forward) + Math.abs(strafe) + Math.abs(turn));
 
-    private void driveBotCentric() {
+        robot.frontLeft.setPower(scale * (forward + strafe + turn));
+        robot.frontRight.setPower(scale * (forward - strafe - turn));
+        robot.backLeft.setPower(scale * (forward - strafe + turn));
+        robot.backRight.setPower(scale * (forward + strafe - turn));
+    }
 
-        double forward = -gamepad1.left_stick_y;
-        double strafe = gamepad1.left_stick_x;
-        double turn = gamepad1.right_stick_x;
-
-        // Deadzone
-        if (Math.abs(forward) < 0.05) forward = 0;
-        if (Math.abs(strafe) < 0.05) strafe = 0;
-        if (Math.abs(turn) < 0.05) turn = 0;
-
-        // Mecanum wheel equations
-        double fl = forward + strafe + turn;
-        double fr = forward - strafe - turn;
-        double bl = forward - strafe + turn;
-        double br = forward + strafe - turn;
-
-        // Normalize
-        double denominator = Math.max(
-                1.0,
-                Math.max(
-                        Math.max(Math.abs(fl), Math.abs(fr)),
-                        Math.max(Math.abs(bl), Math.abs(br))
-                )
-        );
-
-        frontLeft.setPower(
-                DRIVE_SCALE * fl / denominator
-        );
-
-        frontRight.setPower(
-                DRIVE_SCALE * fr / denominator
-        );
-
-        backLeft.setPower(
-                DRIVE_SCALE * bl / denominator
-        );
-
-        backRight.setPower(
-                DRIVE_SCALE * br / denominator
-        );
+    private double deadband(double value) {
+        return Math.abs(value) < 0.05 ? 0 : value;
     }
 
     private void stopDrive() {
-
-        frontLeft.setPower(0);
-        frontRight.setPower(0);
-        backLeft.setPower(0);
-        backRight.setPower(0);
+        robot.frontLeft.setPower(0);
+        robot.frontRight.setPower(0);
+        robot.backLeft.setPower(0);
+        robot.backRight.setPower(0);
     }
 
-    // =====================================
-    // AUTO AIM + SHOOT FOUR BALLS
-    // =====================================
+    // ---- Shooter ----
+    private void applyPIDF() {
+        robot.shooter.setVelocityPIDFCoefficients(values[P], values[I], values[D], values[F]);
+    }
 
-    private void autoAimTestShoot() {
+    private void spinUp() {
+        spinning = true;
+        riseMs = -1;
+        peakRpm = 0;
+        averageError = 0;
+        spinTimer.reset();
+        robot.setShooterRpm(values[RPM]);
+    }
 
-        if (!opModeIsActive()) return;
+    private double actualRpm() {
+        return robot.shooter.getVelocity() * 60 / Robot.TICKS_PER_REV;
+    }
 
-        intake.setPower(0);
-        stopDrive();
+    private boolean belowSpeed() {
+        return actualRpm() < 0.98 * values[RPM];
+    }
 
-        // Apply latest PIDF
-        applyPIDF();
-
-        // Close gate before aiming
-        ftc_fns.close_gate(gate);
-
-        telemetry.addLine("AUTO AIM STARTING");
-        telemetry.update();
-
-        // Aim once
-        ftc_2025_functions.AimResultPair result =
-                ftc_fns.auto_aim(
-                        BLUE,
-                        true,
-                        frontLeft,
-                        frontRight,
-                        backLeft,
-                        backRight,
-                        lime,
-                        telemetry,
-                        gamepad1
-                );
-
-        if (!result.isSuccess()
-                || tele_red.abort
-                || !opModeIsActive()) {
-
-            intake.setPower(0);
-            stopDrive();
-
-            telemetry.addLine("AIM FAILED - NO SHOT");
-            telemetry.update();
-
-            return;
+    /** Feeds one ball at a time and records how far rpm drops and how long it takes to return. */
+    private void fireBalls() {
+        if (!spinning) spinUp();
+        for (int ball = 0; ball < BALL_COUNT; ball++) {
+            dipRpm[ball] = recoveryMs[ball] = 0;
         }
 
-        // Get distance and calculate RPM
-        double dist = ftc_fns.get_dist_safe(lime, true);
+        for (int ball = 0; ball < BALL_COUNT && robot.running(); ball++) {
+            status = "ball " + (ball + 1);
+            robot.waitWhile(this::belowSpeed, RECOVER_TIMEOUT_MS);
+            robot.openGate();
+            robot.waitForGate();
 
-        double shotRPM = ftc_fns.rpm_for_distance(dist);
+            lowestRpm = actualRpm();
+            ElapsedTime timer = new ElapsedTime();
+            robot.intake.setPower(1);
+            robot.pause(FEED_PULSE_MS);
+            robot.intake.setPower(0);
+            robot.closeGate();
+            robot.waitWhile(this::belowSpeed, RECOVER_TIMEOUT_MS);
 
-        targetRPM = shotRPM;
+            dipRpm[ball] = values[RPM] - lowestRpm;
+            recoveryMs[ball] = timer.milliseconds();
+            robot.waitForGate();
+        }
+        robot.intake.setPower(0);
+        status = "sequence done";
+    }
 
-        telemetry.addData("Aim", "SUCCESS");
-        telemetry.addData("Distance", "%.3f m", dist);
-        telemetry.addData("Target RPM", "%.0f", shotRPM);
-        telemetry.update();
-
-        // Apply PIDF and spin up
-        applyPIDF();
-
-        shooterRunning = true;
-
-        ftc_fns.set_shooter_speed(
-                shotRPM,
-                true,
-                shooter,
-                telemetry,
-                gamepad1
-        );
-
-        // Do not feed if aborted
-        if (tele_red.abort || !opModeIsActive()) {
-            intake.setPower(0);
+    private void captureTablePoint() {
+        double dist = robot.targetDistance();
+        if (dist < 0.5) {
+            status = "no target for table";
             return;
         }
-
-        // ---------------------------------
-        // FIRE ALL FOUR BALLS
-        // ---------------------------------
-
-        for (int ball = 1; ball <= BALL_COUNT; ball++) {
-
-            if (tele_red.abort || !opModeIsActive()) {
-                intake.setPower(0);
+        double rpm = values[RPM];
+        int insertAt = Robot.TABLE_DIST_M.length;
+        for (int i = 0; i < Robot.TABLE_DIST_M.length; i++) {
+            if (Math.abs(Robot.TABLE_DIST_M[i] - dist) < 0.05) {
+                Robot.TABLE_RPM[i] = rpm;
+                tableSelected = i;
+                status = String.format("table[%d] = %.0f rpm @ %.2fm", i, rpm, Robot.TABLE_DIST_M[i]);
+                return;
+            }
+            if (dist < Robot.TABLE_DIST_M[i]) {
+                insertAt = i;
                 break;
             }
-
-            telemetry.addData(
-                    "FIRING BALL",
-                    "%d / %d",
-                    ball,
-                    BALL_COUNT
-            );
-
-            telemetry.update();
-
-            // One normal feed cycle per ball
-            ftc_fns.make_near_shot(
-                    power_adj,
-                    true,
-                    true,
-                    intake,
-                    gate
-            );
-
-            intake.setPower(0);
         }
-
-        if (tele_red.abort) {
-            telemetry.addLine("SHOOTING ABORTED");
-        } else {
-            telemetry.addLine("FOUR-BALL SEQUENCE COMPLETE");
-        }
-
-        telemetry.update();
-
-        // Keep shooter in velocity mode.
+        Robot.TABLE_DIST_M = insertAt(Robot.TABLE_DIST_M, insertAt, dist);
+        Robot.TABLE_RPM = insertAt(Robot.TABLE_RPM, insertAt, rpm);
+        tableSelected = insertAt;
+        status = String.format("added table point %.2fm -> %.0f", dist, rpm);
     }
 
-    // =====================================
-    // START + BACK ABORT WATCHDOG
-    // =====================================
+    private void deleteTablePoint() {
+        if (Robot.TABLE_DIST_M.length <= 1) {
+            status = "can't delete last point";
+            return;
+        }
+        Robot.TABLE_DIST_M = removeAt(Robot.TABLE_DIST_M, tableSelected);
+        Robot.TABLE_RPM = removeAt(Robot.TABLE_RPM, tableSelected);
+        if (tableSelected >= Robot.TABLE_DIST_M.length) tableSelected = Robot.TABLE_DIST_M.length - 1;
+        status = "deleted table point";
+    }
 
-    private void startWatchdog() {
+    private static double[] insertAt(double[] arr, int index, double value) {
+        double[] out = new double[arr.length + 1];
+        System.arraycopy(arr, 0, out, 0, index);
+        out[index] = value;
+        System.arraycopy(arr, index, out, index + 1, arr.length - index);
+        return out;
+    }
 
-        watchdog = new Thread(() -> {
+    private static double[] removeAt(double[] arr, int index) {
+        double[] out = new double[arr.length - 1];
+        System.arraycopy(arr, 0, out, 0, index);
+        System.arraycopy(arr, index + 1, out, index, arr.length - index - 1);
+        return out;
+    }
 
-            while (!Thread.currentThread().isInterrupted()
-                    && !isStopRequested()) {
+    // ---- Measuring and telemetry ----
+    private void sample() {
+        double rpm = actualRpm();
+        lowestRpm = Math.min(lowestRpm, rpm);
 
-                if (gamepad1.start && gamepad1.back) {
-                    tele_red.abort = true;
-                }
+        if (spinning) {
+            peakRpm = Math.max(peakRpm, rpm);
+            if (riseMs < 0 && rpm >= 0.95 * values[RPM]) riseMs = spinTimer.milliseconds();
+            if (riseMs >= 0) averageError = 0.98 * averageError + 0.02 * Math.abs(values[RPM] - rpm);
+        }
+        if (telemetryTimer.milliseconds() >= 100) {
+            telemetryTimer.reset();
+            showTelemetry(rpm);
+        }
+    }
 
-                try {
-                    Thread.sleep(20);
-                } catch (InterruptedException e) {
-                    return;
-                }
+    private void showTelemetry(double rpm) {
+        telemetry.addData("Status", status);
+        for (int i = 0; i < NAMES.length; i++) {
+            telemetry.addData((i == selected ? "> " : "  ") + NAMES[i], "%.2f", values[i]);
+        }
+        telemetry.addData("Actual RPM", "%.0f (error %.0f)", rpm, spinning ? values[RPM] - rpm : 0);
+        telemetry.addData("Rise to 95%", riseMs < 0 ? "-" : String.format("%.0f ms", riseMs));
+        telemetry.addData("Overshoot", "%.0f rpm", Math.max(0, peakRpm - values[RPM]));
+        telemetry.addData("Average error", "%.0f rpm", averageError);
+        for (int i = 0; i < BALL_COUNT; i++) {
+            telemetry.addData("Ball " + (i + 1), "dip %.0f rpm, %.0f ms", dipRpm[i], recoveryMs[i]);
+        }
+        telemetry.addLine("--- Shoot table (gamepad2) ---");
+        telemetry.addData("Distance now", "%.2f m", robot.targetDistance());
+        telemetry.addData("Table RPM for dist", "%.0f", robot.rpmForDistance(robot.targetDistance()));
+        for (int i = 0; i < Robot.TABLE_DIST_M.length; i++) {
+            telemetry.addData((i == tableSelected ? ">*" : "  ") + String.format("%.2fm", Robot.TABLE_DIST_M[i]),
+                    "%.0f rpm", Robot.TABLE_RPM[i]);
+        }
+        telemetry.addLine("GP1 Dpad pick/tune PIDF (RT x10, LB x0.1) | A spin X fire Y aim+fire B reset");
+        telemetry.addLine("GP2 Dpad pick row, L/R tune rpm (RT x50, LB x1) | Y capture @dist | X delete");
+        telemetry.addLine("RB intake | LT reverse | Start+Back stop");
+        telemetry.update();
+    }
+
+    // ---- Safety ----
+    private void stopAll() {
+        stopDrive();
+        robot.stopShooter();
+        robot.intake.setPower(0);
+        spinning = false;
+    }
+
+    private Thread startWatchdog() {
+        Thread watchdog = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted() && !isStopRequested()) {
+                if (gamepad1.start && gamepad1.back) Robot.abort = true;
+                try { Thread.sleep(20); } catch (InterruptedException e) { return; }
             }
         });
-
         watchdog.start();
-    }
-
-    // =====================================
-    // STOP ALL MOTORS
-    // =====================================
-
-    private void stopAllMotors() {
-
-        if (shooter != null) {
-            shooter.setVelocity(0);
-        }
-
-        if (intake != null) {
-            intake.setPower(0);
-        }
-
-        if (gate != null) {
-            gate.setPower(0);
-        }
-
-        if (frontLeft != null) frontLeft.setPower(0);
-        if (frontRight != null) frontRight.setPower(0);
-        if (backLeft != null) backLeft.setPower(0);
-        if (backRight != null) backRight.setPower(0);
+        return watchdog;
     }
 }
