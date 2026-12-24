@@ -1,0 +1,353 @@
+package org.firstinspires.ftc.teamcode;
+
+import com.pedropathing.api.PoseFactory;
+import com.pedropathing.api.Paths;
+import com.pedropathing.follower.Follower;
+import com.pedropathing.follower.ManualDrive;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
+
+@Autonomous(name = "Experimental 2.5 Tip (Harold Blue)")
+public class auto_experimental extends LinearOpMode {
+    ftc_2025_functions fns = new ftc_2025_functions();
+
+    static double FIRST_HEADING_DEG = 0;
+    static double A_NUDGE_IN = 2;
+    static double A_PUSH_IN = 2;
+    static double B_BACK_IN = 4;
+    static double B_PUSH_IN = 5;
+    static double DEPOL_RETRACTED = 0.1;
+    static double DEPOL_DEPLOYED = 0.5;
+    static long DEPOL_MS = 500;
+    static long INTAKE_MS = 1200;
+
+    static double SHOT_RPM_OFFSET = 50.0;
+    static boolean SHOOT_IF_AIM_FAILS = true;
+    static double DRIVE_SPEED = 0.6;
+    static long SETTLE_MS = 200;
+    static long MOVE_TIMEOUT_MS = 4000;
+    static long PATH_TIMEOUT_MS = 7000;
+    static long SPINUP_TIMEOUT_MS = 2000;
+
+    private Follower follower;
+    private DcMotor[] drive;
+    private DcMotorEx shoot;
+    private DcMotor intake, gate;
+    private Servo depol1, depol2;
+    private Limelight lime;
+    private String aimStatus = "not run";
+    private int boostCount = 0;
+    private boolean boostArmed = false;
+    private boolean gateHold = false;
+    private int gateHoldTarget = 0;
+
+    protected boolean isBlue() {
+        return true;
+    }
+
+    @Override
+    public void runOpMode() {
+        DcMotor frontLeft = hardwareMap.get(DcMotor.class, "LUmotor");
+        DcMotor frontRight = hardwareMap.get(DcMotor.class, "RUmotor");
+        DcMotor backLeft = hardwareMap.get(DcMotor.class, "LBmotor");
+        DcMotor backRight = hardwareMap.get(DcMotor.class, "RBmotor");
+        drive = new DcMotor[]{frontLeft, frontRight, backLeft, backRight};
+        shoot = hardwareMap.get(DcMotorEx.class, "outtake");
+        intake = hardwareMap.get(DcMotor.class, "intake");
+        gate = hardwareMap.get(DcMotor.class, "transfer");
+        depol1 = hardwareMap.get(Servo.class, "depop");
+        depol2 = hardwareMap.get(Servo.class, "depop2");
+        VoltageSensor battery = hardwareMap.get(VoltageSensor.class, "Control Hub");
+
+        lime = new Limelight(hardwareMap, 0);
+        lime.setAlliance(isBlue() ? 1 : 2);
+
+        for (DcMotor m : drive) {
+            m.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+            m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        }
+        fns.set_motor_orientations_PIDF_and_zero_power_behavior(
+                frontLeft, frontRight, backLeft, backRight, shoot, intake, gate);
+        follower = Constants.create(hardwareMap);
+        fns.adjust_power(battery.getVoltage(), telemetry);
+
+        telemetry.addLine("Experimental auto ready. 4 preloaded.");
+        telemetry.update();
+        waitForStart();
+        if (isStopRequested()) return;
+
+        fns.zero_gate(gate);
+        closeGate();
+        setDepol(DEPOL_RETRACTED);
+
+        PoseFactory pf = PoseFactory.degrees();
+        Pose start = pf.of(56, 8, 90);
+        Pose path1End = pf.of(6.969, 8.1742, 180);
+        Pose point2Start = pf.of(6.969, 8.1742, 0);
+        Pose point2 = pf.of(46.8758, 131.4217, -90);
+        Pose point3Start = pf.of(46.8758, 131.4217, 0);
+        Pose point3 = pf.of(10.6706, 47.9226, 0);
+        Pose point4 = pf.of(56.7277, 11.6073, 90);
+        Pose point5Start = pf.of(56.7277, 11.6073, 0);
+        Pose point5 = pf.of(7.8075, 97.7729, 0);
+
+        follower.setPose(start);
+        follower.update();
+
+        aimAndShoot(start);
+        turnTo(start);
+
+        double dist = Math.hypot(path1End.x() - start.x(), path1End.y() - start.y());
+        Pose turned = pf.of(start.x(), start.y(), FIRST_HEADING_DEG);
+        Pose pickup = towardIntake(turned, FIRST_HEADING_DEG, dist);
+        turnTo(turned);
+        intake.setPower(1.0);
+        moveTo(turned, pickup);
+        holdFor(INTAKE_MS);
+        intake.setPower(0);
+
+        followLine(point2Start, point2);
+        aimAndShoot(point2);
+        turnTo(point2);
+
+        Pose nudge = towardIntake(point2, -90, A_NUDGE_IN);
+        Pose push = towardIntake(point2, -90, A_NUDGE_IN + A_PUSH_IN);
+        moveTo(point2, nudge);
+        depollinate(nudge, push, point2);
+        aimAndShoot(point2);
+        turnTo(point2);
+
+        followLine(point3Start, point3);
+        Pose back = towardIntake(point3, 0, -B_BACK_IN);
+        Pose forward = towardIntake(back, 0, B_PUSH_IN);
+        moveTo(point3, back);
+        depollinate(back, forward, back);
+
+        followLine(back, point4);
+        aimAndShoot(point4);
+        turnTo(point4);
+
+        followLine(point5Start, point5);
+
+        while (opModeIsActive()) {
+            tick();
+            telemetry.addData("Aim", aimStatus);
+            telemetry.addData("Pose", "%.1f, %.1f, %.0f deg", follower.pose().x(),
+                    follower.pose().y(), Math.toDegrees(follower.pose().heading()));
+            telemetry.update();
+        }
+
+        follower.stop();
+        intake.setPower(0);
+        shoot.setPower(0);
+    }
+
+    private Pose towardIntake(Pose from, double headingDeg, double inches) {
+        double h = Math.toRadians(headingDeg);
+        return PoseFactory.degrees().of(from.x() - inches * Math.cos(h),
+                from.y() - inches * Math.sin(h), headingDeg);
+    }
+
+    private void depollinate(Pose from, Pose pushTo, Pose retreat) {
+        if (!opModeIsActive()) return;
+        setDepol(DEPOL_DEPLOYED);
+        holdFor(DEPOL_MS);
+        intake.setPower(1.0);
+        moveTo(from, pushTo);
+        holdFor(INTAKE_MS);
+        moveTo(pushTo, retreat);
+        intake.setPower(0);
+        setDepol(DEPOL_RETRACTED);
+        holdFor(DEPOL_MS);
+    }
+
+    private void setDepol(double position) {
+        depol1.setPosition(position);
+        depol2.setPosition(position);
+    }
+
+    private void tick() {
+        follower.update();
+        enforceGate();
+    }
+
+    private void followLine(Pose from, Pose to) {
+        if (!opModeIsActive()) return;
+        Path path = Paths.line(from, to)
+                .linear(from, to)
+                .with(Constants.foresightConfig.maxPathSpeed.at(DRIVE_SPEED));
+        run(path, to, PATH_TIMEOUT_MS);
+    }
+
+    private void moveTo(Pose from, Pose to) {
+        if (!opModeIsActive()) return;
+        if (Math.hypot(to.x() - from.x(), to.y() - from.y()) < 1) {
+            follower.hold(to);
+            holdFor(SETTLE_MS);
+            return;
+        }
+        Path path = Paths.line(from, to)
+                .constant(to.heading())
+                .with(Constants.foresightConfig.maxPathSpeed.at(DRIVE_SPEED));
+        run(path, to, MOVE_TIMEOUT_MS);
+    }
+
+    private void run(Path path, Pose end, long timeoutMs) {
+        follower.follow(path);
+        ElapsedTime timer = new ElapsedTime();
+        do {
+            tick();
+        } while (opModeIsActive() && follower.isBusy() && timer.milliseconds() < timeoutMs);
+        follower.hold(end);
+        holdFor(SETTLE_MS);
+    }
+
+    private void turnTo(Pose target) {
+        follower.hold(target);
+        ElapsedTime timer = new ElapsedTime();
+        double error;
+        do {
+            tick();
+            double diff = target.heading() - follower.pose().heading();
+            error = Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)));
+        } while (opModeIsActive() && error > Math.toRadians(2)
+                && timer.milliseconds() < MOVE_TIMEOUT_MS);
+        holdFor(SETTLE_MS);
+    }
+
+    private void holdFor(long ms) {
+        ElapsedTime timer = new ElapsedTime();
+        while (opModeIsActive() && timer.milliseconds() < ms) {
+            tick();
+        }
+    }
+
+    private void aimAndShoot(Pose spot) {
+        if (!opModeIsActive()) return;
+        intake.setPower(0);
+
+        follower.manual(ManualDrive.fieldCentric(0, 0, 0, 0));
+        follower.update();
+        ftc_2025_functions.AimResultPair result = fns.auto_aim(
+                isBlue(), true, drive[0], drive[1], drive[2], drive[3],
+                lime, telemetry, gamepad1);
+        boolean aimed = result.isSuccess();
+        aimStatus = aimed ? "OK" : "FAILED, tags seen: " + lime.getTagCount();
+        follower.update();
+
+        follower.hold(new Pose(spot.x(), spot.y(), follower.pose().heading()));
+        holdFor(SETTLE_MS);
+        if (!aimed && !SHOOT_IF_AIM_FAILS) return;
+
+        double dist = fns.get_dist_safe(lime, true);
+        double shotRpm = Math.max(0, fns.rpm_for_distance(dist) - SHOT_RPM_OFFSET);
+
+        reversePulse();
+        fns.set_shooter_speed(shotRpm, true, shoot, telemetry, gamepad1);
+
+        double targetTps = fns.convert_rpm_to_tps(shotRpm);
+        ElapsedTime timer = new ElapsedTime();
+        while (opModeIsActive() && shoot.getVelocity() < 0.95 * targetTps
+                && timer.milliseconds() < SPINUP_TIMEOUT_MS) {
+            tick();
+        }
+        feedAllBalls(shotRpm);
+    }
+
+    private void reversePulse() {
+        shoot.setVelocity(0);
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && Math.abs(shoot.getVelocity()) > 100
+                && t.milliseconds() < tele_base.REVERSE_SETTLE_MS) {
+            tick();
+        }
+        shoot.setPower(0);
+        shoot.setDirection(DcMotorSimple.Direction.REVERSE);
+        shoot.setPower(tele_base.REVERSE_SHOOT_POWER);
+        intake.setPower(-tele_base.REVERSE_INTAKE_POWER);
+        t.reset();
+        while (opModeIsActive() && t.milliseconds() < tele_base.REVERSE_MS) {
+            tick();
+        }
+        shoot.setPower(0);
+        shoot.setVelocity(0);
+        shoot.setDirection(DcMotorSimple.Direction.FORWARD);
+        intake.setPower(0);
+    }
+
+    private void feedAllBalls(double baseRpm) {
+        boostCount = 0;
+        boostArmed = false;
+        openGate();
+        waitForGate();
+
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && t.milliseconds() < tele_base.AUTO_FEED_MS) {
+            intake.setPower(1.0);
+            tick();
+            stackBoost(baseRpm);
+        }
+
+        shoot.setVelocity(0);
+        shoot.setPower(0);
+        intake.setPower(0);
+        closeGate();
+        waitForGate();
+    }
+
+    private void stackBoost(double baseRpm) {
+        double curRpm = baseRpm * (1 + (tele_base.RECOVERY_BOOST - 1) * boostCount);
+        double curTps = fns.convert_rpm_to_tps(curRpm);
+        double vel = shoot.getVelocity();
+        if (boostArmed) {
+            if (vel < tele_base.DIP_FRACTION * curTps && boostCount < tele_base.MAX_BOOST_STEPS) {
+                boostCount++;
+                fns.set_shooter_speed(baseRpm * (1 + (tele_base.RECOVERY_BOOST - 1) * boostCount),
+                        false, shoot, telemetry, gamepad1);
+                boostArmed = false;
+            }
+        } else if (vel >= tele_base.RECOVER_FRACTION * curTps) {
+            boostArmed = true;
+        }
+    }
+
+    private void openGate() {
+        fns.lift_gate(false, gate, intake);
+        captureGateTarget();
+    }
+
+    private void closeGate() {
+        fns.close_gate(gate);
+        captureGateTarget();
+    }
+
+    private void captureGateTarget() {
+        gateHoldTarget = gate.getTargetPosition();
+        gateHold = true;
+    }
+
+    private void enforceGate() {
+        if (!gateHold) return;
+        if (gate.getTargetPosition() != gateHoldTarget) gate.setTargetPosition(gateHoldTarget);
+        if (gate.getMode() != DcMotor.RunMode.RUN_TO_POSITION)
+            gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        if (Math.abs(gate.getPower() - tele_base.GATE_HOLD_POWER) > 0.001)
+            gate.setPower(tele_base.GATE_HOLD_POWER);
+    }
+
+    private void waitForGate() {
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && gate.isBusy() && t.milliseconds() < tele_base.GATE_MOVE_TIMEOUT_MS) {
+            follower.update();
+        }
+    }
+}
