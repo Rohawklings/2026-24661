@@ -19,8 +19,8 @@ public class LogitechPollenDetect extends LinearOpMode {
 
     private static final ColorRange POLLEN_HSV = new ColorRange(
             ColorSpace.HSV,
-            new Scalar(15, 100, 100),  // Lower HSV bound (H: 0-180, S: 0-255, V: 0-255)
-            new Scalar(35, 255, 255)   // Upper HSV bound
+            new Scalar(18, 115, 115),
+            new Scalar(29, 217, 217)
     );
 
     @Override

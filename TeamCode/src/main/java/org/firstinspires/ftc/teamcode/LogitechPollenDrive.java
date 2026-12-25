@@ -24,8 +24,8 @@ public class LogitechPollenDrive extends LinearOpMode {
 
     private static final ColorRange POLLEN_HSV = new ColorRange(
             ColorSpace.HSV,
-            new Scalar(15, 110, 70),
-            new Scalar(35, 255, 255)
+            new Scalar(18, 115, 115),
+            new Scalar(29, 217, 217)
     );
 
     // Camera
@@ -33,7 +33,7 @@ public class LogitechPollenDrive extends LinearOpMode {
     private static final int CAMERA_HEIGHT = 480;
 
     // Shape filter (balls only)
-    private static final double MIN_CIRCULARITY = 0.45;  // 1.0 = perfect circle
+    private static final double MIN_CIRCULARITY = 0.65;  // 1.0 = perfect circle
     private static final double MAX_ASPECT_RATIO = 2.00; // 1.0 = as wide as tall
     private static final double MIN_DENSITY = 0.70;      // rejects ragged shapes
 
@@ -49,8 +49,8 @@ public class LogitechPollenDrive extends LinearOpMode {
 
     // Scan
     private static final double SCAN_AFTER_SECONDS = 4.0;
-    private static final double SCAN_POWER = 0.4;
-    private static final double SCAN_SECONDS = 2.25;  // adjust until it spins exactly 360
+    private static final double SCAN_POWER = 0.1;
+    private static final double SCAN_SECONDS = 9;  // adjust until it spins exactly 360
 
     // If a ball slips out of view (not close), turn back toward it
     private static final double REACQUIRE_SECONDS = 0.8;
