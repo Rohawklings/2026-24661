@@ -1188,7 +1188,7 @@ public abstract class tele_base extends LinearOpMode {
         telemetry.addData("Cluster ID", lime.getTagID());
         telemetry.addData("Tags detected", lime.getTagCount());
         telemetry.addData("Bearing", "%.2f deg", lime.getxFromTag());
-        telemetry.addData("Elevation", "%.2f deg", lime.ge2tyFromTag());
+        telemetry.addData("Elevation", "%.2f deg", lime.getyFromTag());
         telemetry.addData("Distance", "%.3f m", lime.getDistance());
         telemetry.addData("Camera position", Arrays.toString(lime.getTagPositionM()));
         telemetry.addData("Target area", lime.getaFromTag());
