@@ -290,6 +290,10 @@ public abstract class tele_base extends LinearOpMode {
                 autoShoot(Intake, Gate, FrontLeft, FrontRight, BackLeft, BackRight, Shoot, power_adj);
                 stickIdleTimer.reset();   // let the aim turn settle, then hold the NEW heading
             }
+            // D-pad left: shoot while moving, independently of the original A-button auto-shot.
+            if (gamepad1.dpadLeftWasPressed() && manualZeroState == 0) {
+                movingAutoShoot(Intake, Gate, Shoot);
+            }
             //if (gamepad1.dpadRightWasPressed()) startParkPath();
 
             //if (automatedDrive && (gamepad1.backWasPressed() || !follower.isBusy())) stopParkPath();
@@ -779,6 +783,319 @@ public abstract class tele_base extends LinearOpMode {
         }
     }
 
+    // D-pad left: independent shoot-while-moving mode. A-button autoShoot() is unchanged.
+    // Match ftc_2025_functions.auto_aim(skip_y=true): target X = 0, tolerance = 3.5 degrees.
+    private static final double MOVING_AIM_TARGET_X = 0.0;
+    private static final double MOVING_AIM_TOLERANCE_DEG = 3.5;
+    private static final double MOVING_MIN_VALID_DISTANCE = 0.5; // same validity threshold as get_dist_safe()
+    private static final long MOVING_RPM_UPDATE_MS = 200;
+    private static final double MOVING_RPM_CHANGE_THRESHOLD = 15.0;
+    private static final long MOVING_FEED_TIMEOUT_MS = AUTO_FEED_MS + 6000;
+
+    // Heading controller for moving aim (tune on the robot)
+    private static final double AIM_KP = 1.2;            // turn power per radian of error
+    private static final double AIM_KD = 0.08;           // damping
+    private static final double AIM_KFF = 0.25;          // turns ahead while strafing
+    private static final double AIM_KS = 0.07;           // overcomes friction
+    private static final double AIM_MAX_TURN = 0.6;
+    private static final double AIM_DEADBAND_DEG = 1.0;
+    private static final double CAMERA_LATENCY_S = 0.05;
+    private static final double MAX_PREDICT_FEED_MS = 2000; // longest it will feed without seeing the tag
+    private static final double INCHES_PER_METER = 39.37;
+
+    // Remembered hive position on the field. Kept between D-pad left presses.
+    private double goalX = Double.NaN, goalY = Double.NaN;
+    private boolean goalIsBlue;
+    private double prevX, prevY, prevHeading, velX, velY, omega;
+    private long prevNanos = 0;
+    private final ElapsedTime sinceVision = new ElapsedTime();
+
+    private enum MovingShotStage {
+        AIM, REVERSE_SETTLE, REVERSE, SPIN_UP, OPEN_GATE, FEED, CLOSE_GATE
+    }
+
+    private static double wrapAngle(double a) {
+        return Math.atan2(Math.sin(a), Math.cos(a));
+    }
+
+    private void startMovingAim() {
+        if (goalIsBlue != BLUE) goalX = goalY = Double.NaN;  // alliance changed
+        goalIsBlue = BLUE;
+        velX = velY = omega = 0;
+        prevNanos = 0;
+    }
+
+    /** Drives and aims. Returns heading error in degrees, or NaN if the hive has never been seen. */
+    private double driveWhileMovingAim(double referenceHeading, double tx, double visionDist) {
+        Pose pose = follower.pose();
+        long now = System.nanoTime();
+        if (prevNanos != 0) {
+            double dt = Math.max((now - prevNanos) / 1e9, 0.001);
+            velX += 0.3 * ((pose.x() - prevX) / dt - velX);
+            velY += 0.3 * ((pose.y() - prevY) / dt - velY);
+            omega += 0.3 * (wrapAngle(pose.heading() - prevHeading) / dt - omega);
+        }
+        prevNanos = now;
+        prevX = pose.x();
+        prevY = pose.y();
+        prevHeading = pose.heading();
+
+        // Tag visible: correct the remembered hive position
+        if (Double.isFinite(tx) && Double.isFinite(visionDist) && visionDist >= MOVING_MIN_VALID_DISTANCE) {
+            double bearing = pose.heading() - omega * CAMERA_LATENCY_S
+                    - Math.toRadians(tx - MOVING_AIM_TARGET_X);
+            double seenX = pose.x() + visionDist * INCHES_PER_METER * Math.cos(bearing);
+            double seenY = pose.y() + visionDist * INCHES_PER_METER * Math.sin(bearing);
+            if (Double.isNaN(goalX)) {
+                goalX = seenX;
+                goalY = seenY;
+            } else {
+                // Correct faster after a long gap, since odometry may have drifted
+                double blend = sinceVision.milliseconds() > 500 ? 0.5 : 0.15;
+                goalX += blend * (seenX - goalX);
+                goalY += blend * (seenY - goalY);
+            }
+            sinceVision.reset();
+        }
+
+        // Tag visible or not: aim from the current odometry position
+        double turn = 0;
+        double errorDeg = Double.NaN;
+        if (!Double.isNaN(goalX)) {
+            double rx = goalX - pose.x();
+            double ry = goalY - pose.y();
+            double error = wrapAngle(Math.atan2(ry, rx) - pose.heading());
+            double bearingRate = (ry * velX - rx * velY) / Math.max(rx * rx + ry * ry, 1.0);
+            errorDeg = Math.toDegrees(error);
+
+            turn = AIM_KP * error + AIM_KFF * bearingRate + AIM_KD * (bearingRate - omega);
+            if (Math.abs(errorDeg) > AIM_DEADBAND_DEG) turn += Math.copySign(AIM_KS, error);
+            turn = Math.max(-AIM_MAX_TURN, Math.min(AIM_MAX_TURN, turn));
+        }
+
+        // Leave motor power for turning, even at full stick
+        double driveScale = 1.0 - Math.abs(turn);
+        follower.manual(ManualDrive.fieldCentric(
+                STICK_SIGN * gamepad1.left_stick_y * driveScale,
+                STICK_SIGN * gamepad1.left_stick_x * driveScale,
+                turn,
+                pose.heading() - referenceHeading));
+        follower.update();
+        return errorDeg;
+    }
+
+    /** Non-blocking shot stages inside a dedicated driving loop, so even gate moves and
+     *  flywheel spin-up never interrupt translation or continuous steering. */
+    private void movingAutoShoot(DcMotor Intake, DcMotor Gate, DcMotorEx Shoot) {
+        follower.update();
+        final double referenceHeading = follower.pose().heading();
+        releaseHold();
+        holding = false;
+        Intake.setPower(0);
+        if (Gate.getCurrentPosition() > (ftc_fns.gate_closed_position + ftc_fns.gate_up_position) / 2 || gateToggleOpen) {
+            closeGate(Gate);
+        }
+        gateToggleOpen = false;
+        shoot_toggle = false;
+        boostCount = 0;
+        boostArmed = false;
+        aimAttempts++;
+        lastAimSuccess = false;
+        mark("Dpad-left moving auto-shot started");
+
+        MovingShotStage stage = MovingShotStage.AIM;
+        ElapsedTime stageTimer = new ElapsedTime();
+        ElapsedTime loopClock = new ElapsedTime();
+        double lastLoop = loopClock.milliseconds();
+        double fedMs = 0;
+        double baseRpm = 0;
+        boolean feedingLastLoop = false;
+        long nextRpmUpdate = 0;
+        long nextMovingTelemetry = 0;
+        double firstSpinCommandMs = -1;
+        boolean completed = false;
+        boolean cancelled = false;
+        String finishReason = "stopped";
+
+        startMovingAim();
+
+        try {
+            while (opModeIsActive() && !isStopRequested() && !abortRequested) {
+                // D-pad left again (or Back, like normal autoaim) cancels this mode.
+                if (gamepad1.dpadLeftWasPressed() || gamepad1.backWasPressed()) {
+                    cancelled = true;
+                    finishReason = "cancelled";
+                    break;
+                }
+
+                follower.update();
+                // Use the exact same aim-reading source as ftc_fns.get_lime_reading(),
+                // not the separate getxFromTag() telemetry accessor.
+                double[] aimReading = lime.getAimReading();
+                boolean targetVisible = aimReading != null && aimReading.length >= 1
+                        && Double.isFinite(aimReading[0]);
+                double errorDeg = driveWhileMovingAim(referenceHeading,
+                        targetVisible ? aimReading[0] : Double.NaN,
+                        targetVisible ? lime.getDistance() : Double.NaN);
+                // From here on, bearing and distance come from the remembered hive position.
+                boolean known = Double.isFinite(errorDeg);
+                double tx = -errorDeg;
+                double dist = known ? Math.hypot(goalX - follower.pose().x(),
+                        goalY - follower.pose().y()) / INCHES_PER_METER : Double.NaN;
+                boolean distanceValid = known && dist >= MOVING_MIN_VALID_DISTANCE;
+                boolean aligned = known && sinceVision.milliseconds() < MAX_PREDICT_FEED_MS
+                        && Math.abs(errorDeg) <= MOVING_AIM_TOLERANCE_DEG;
+                enforceGate(Gate);
+
+                double loopNow = loopClock.milliseconds();
+                double deltaMs = loopNow - lastLoop;
+                lastLoop = loopNow;
+                long now = System.currentTimeMillis();
+                // Count time only when the previous loop actually commanded the intake to feed.
+                if (stage == MovingShotStage.FEED && feedingLastLoop) fedMs += deltaMs;
+
+                // Recalculate distance-based RPM as the robot translates, using the original
+                // RPM table and -50 RPM adjustment. Avoid calling the blocking auto_aim helper.
+                if ((stage == MovingShotStage.SPIN_UP || stage == MovingShotStage.OPEN_GATE
+                        || stage == MovingShotStage.FEED) && distanceValid && now >= nextRpmUpdate) {
+                    nextRpmUpdate = now + MOVING_RPM_UPDATE_MS;
+                    double nextRpm = Math.max(0, ftc_fns.rpm_for_distance(dist) - 50.0);
+                    if (baseRpm == 0 || Math.abs(nextRpm - baseRpm) >= MOVING_RPM_CHANGE_THRESHOLD) {
+                        if (Double.isFinite(nextRpm) && nextRpm > 0) {
+                            baseRpm = nextRpm;
+                            if (firstSpinCommandMs < 0) firstSpinCommandMs = loopNow;
+                            lastShotDist = dist;
+                            lastShotRpm = baseRpm;
+                            ftc_fns.set_shooter_speed(baseRpm * (1 + (RECOVERY_BOOST - 1) * boostCount),
+                                    false, Shoot, telemetry, gamepad1);
+                            // A changed distance/RPM command is not itself a ball-induced speed dip.
+                            boostArmed = false;
+                        }
+                    }
+                }
+
+                switch (stage) {
+                    case AIM:
+                        if (aligned && distanceValid) {
+                            lastAimSuccess = true;
+                            aimSuccesses++;
+                            Shoot.setVelocity(0);
+                            stage = MovingShotStage.REVERSE_SETTLE;
+                            stageTimer.reset();
+                        } else if (stageTimer.milliseconds() >= ftc_fns.max_aim_ms) {
+                            finishReason = "aim timeout";
+                            cancelled = true;
+                        }
+                        break;
+                    case REVERSE_SETTLE:
+                        if (Math.abs(Shoot.getVelocity()) <= 100 || stageTimer.milliseconds() >= REVERSE_SETTLE_MS) {
+                            Shoot.setPower(0);
+                            Shoot.setDirection(DcMotorSimple.Direction.REVERSE);
+                            Shoot.setPower(REVERSE_SHOOT_POWER);
+                            Intake.setPower(-REVERSE_INTAKE_POWER);
+                            stage = MovingShotStage.REVERSE;
+                            stageTimer.reset();
+                        }
+                        break;
+                    case REVERSE:
+                        if (stageTimer.milliseconds() >= REVERSE_MS) {
+                            Shoot.setPower(0);
+                            Shoot.setVelocity(0);
+                            Shoot.setDirection(DcMotorSimple.Direction.FORWARD);
+                            Intake.setPower(0);
+                            stage = MovingShotStage.SPIN_UP;
+                            stageTimer.reset();
+                        }
+                        break;
+                    case SPIN_UP:
+                        // Same RPM tolerance and wait limit as set_shooter_speed(..., true),
+                        // except we still drive and require a valid, aligned target before feeding.
+                        double targetTps = ftc_fns.convert_rpm_to_tps(baseRpm);
+                        boolean atSpeed = targetTps > 0 && Math.abs(Shoot.getVelocity() / targetTps - 1)
+                                <= ftc_fns.shooter_rpm_tolerance;
+                        boolean spinWaitExpired = firstSpinCommandMs >= 0
+                                && loopNow - firstSpinCommandMs >= ftc_fns.shooter_wait_timeout_ms;
+                        if (aligned && distanceValid && baseRpm > 0 && (atSpeed || spinWaitExpired)) {
+                            openGate(Gate, Intake);
+                            stage = MovingShotStage.OPEN_GATE;
+                            stageTimer.reset();
+                        } else if (stageTimer.milliseconds() >= ftc_fns.max_aim_ms + ftc_fns.shooter_wait_timeout_ms) {
+                            finishReason = "spin-up or aim timeout";
+                            cancelled = true;
+                        }
+                        break;
+                    case OPEN_GATE:
+                        if (!Gate.isBusy() || stageTimer.milliseconds() >= GATE_MOVE_TIMEOUT_MS) {
+                            boostCount = 0;
+                            boostArmed = false;
+                            fedMs = 0;
+                            feedingLastLoop = false;
+                            stage = MovingShotStage.FEED;
+                            stageTimer.reset();
+                        }
+                        break;
+                    case FEED:
+                        if (fedMs >= AUTO_FEED_MS || stageTimer.milliseconds() >= MOVING_FEED_TIMEOUT_MS) {
+                            Intake.setPower(0);
+                            feedingLastLoop = false;
+                            boostCount = 0;
+                            boostArmed = false;
+                            closeGate(Gate);
+                            stage = MovingShotStage.CLOSE_GATE;
+                            stageTimer.reset();
+                        } else {
+                            // Keep correcting the aim while translating. Pause feeding when the
+                            // robot is off target or the tag has been gone too long.
+                            feedingLastLoop = aligned && distanceValid;
+                            Intake.setPower(feedingLastLoop ? 1.0 : 0.0);
+                            if (feedingLastLoop) stackBoost(Shoot, baseRpm);
+                            else boostArmed = false;
+                        }
+                        break;
+                    case CLOSE_GATE:
+                        if (!Gate.isBusy() || stageTimer.milliseconds() >= GATE_MOVE_TIMEOUT_MS) {
+                            completed = fedMs >= AUTO_FEED_MS;
+                            finishReason = completed ? "completed" : "feed timeout";
+                            cancelled = !completed;
+                        }
+                        break;
+                }
+
+                if (now >= nextMovingTelemetry) {
+                    nextMovingTelemetry = now + TELEMETRY_INTERVAL_MS;
+                    telemetry.addData("Moving auto-shot", stage);
+                    telemetry.addData("Tag visible / aligned", "%b / %b", targetVisible, aligned);
+                    telemetry.addData("Hive bearing / distance", "%.2f deg / %.2f m", tx, dist);
+                    telemetry.addData("Aim target / tolerance (deg)", "%.1f / %.1f", MOVING_AIM_TARGET_X, MOVING_AIM_TOLERANCE_DEG);
+                    telemetry.addData("Locked drive heading", "%.1f deg", Math.toDegrees(referenceHeading));
+                    telemetry.addData("Shot RPM / feed ms", "%.0f / %.0f", baseRpm, fedMs);
+                    telemetry.update();
+                }
+
+                if (completed || cancelled) break;
+                idle();
+            }
+        } finally {
+            // Always stop shooting and restore normal driving, including on cancel/abort.
+            Intake.setPower(0);
+            Shoot.setPower(0);
+            Shoot.setVelocity(0);
+            Shoot.setDirection(DcMotorSimple.Direction.FORWARD);
+            shoot_toggle = false;
+            boostCount = 0;
+            boostArmed = false;
+            gateToggleOpen = false;
+            if (opModeIsActive() && !isStopRequested()) closeGate(Gate);
+            follower.manual(ManualDrive.fieldCentric(0, 0, 0, 0));
+            follower.update();
+            holding = false;
+            stickIdleTimer.reset();
+            // botCentric, fieldForwardOffset and reversedField were never modified.
+        }
+        if (completed) shotCount++;
+        mark("Dpad-left moving auto-shot: " + (abortRequested ? "aborted" : finishReason));
+    }
+
     // =====================================================================
     // TELEMETRY SECTIONS
     // =====================================================================
@@ -871,7 +1188,7 @@ public abstract class tele_base extends LinearOpMode {
         telemetry.addData("Cluster ID", lime.getTagID());
         telemetry.addData("Tags detected", lime.getTagCount());
         telemetry.addData("Bearing", "%.2f deg", lime.getxFromTag());
-        telemetry.addData("Elevation", "%.2f deg", lime.getyFromTag());
+        telemetry.addData("Elevation", "%.2f deg", lime.ge2tyFromTag());
         telemetry.addData("Distance", "%.3f m", lime.getDistance());
         telemetry.addData("Camera position", Arrays.toString(lime.getTagPositionM()));
         telemetry.addData("Target area", lime.getaFromTag());
