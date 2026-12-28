@@ -751,7 +751,7 @@ public abstract class tele_base extends LinearOpMode {
     private static final long MOVING_FEED_TIMEOUT_MS = AUTO_FEED_MS + 6000;
 
     // Heading controller for moving aim (tune on the robot)
-    private static final double AIM_KP = 1.2;            // turn power per radian of error
+    private static final double AIM_KP = 1.6;            // turn power per radian of error
     private static final double AIM_KD = 0.08;           // damping
     private static final double AIM_KFF = 0.25;          // turns ahead while strafing
     private static final double AIM_KS = 0.07;           // overcomes friction
