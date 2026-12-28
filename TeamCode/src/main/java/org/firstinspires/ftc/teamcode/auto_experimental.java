@@ -85,7 +85,7 @@ public class auto_experimental extends LinearOpMode {
         waitForStart();
         if (isStopRequested()) return;
 
-        fns.zero_gate(gate);
+        fns.zero_gate(gate, intake, shoot);   // unjam, push into the hard stop, zero
         closeGate();
         setDepol(DEPOL_RETRACTED);
 

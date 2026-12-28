@@ -22,6 +22,15 @@ public class ftc_2025_functions extends LinearOpMode {
     public int gate_closed_position = 85;    // resting closed position, a bit above the hard stop (0)
     public int gate_up_position  = 340;      // open position
 
+    // Gate zeroing (tune on the robot)
+    public double unjam_shooter_pwr = -0.3;
+    public long unjam_shooter_ms = 150;
+    public double unjam_intake_pwr = -0.6;
+    public long unjam_intake_ms = 150;
+    public double gate_home_pwr = -0.5;        // negative = down, toward the hard stop
+    public long gate_home_min_ms = 150;        // let the gate start moving before stall checks
+    public long gate_home_timeout_ms = 1000;   // never push longer than this
+
     public double near_shot_shooter_rpm = 2500;
     public double shoot_trigger_intake_pwr = 1;
 
@@ -116,8 +125,8 @@ public class ftc_2025_functions extends LinearOpMode {
         Shoot.setVelocityPIDFCoefficients(pidf_p, 0, 0, pidf_f);
     }
 
-    // gate function (position-controlled only: gate moves between gate_closed_position and
-    // gate_up_position (open), it never free-spins). Position 0 is the hard stop used for homing.
+    // gate function (position-controlled, except while zeroing: gate moves between
+    // gate_closed_position and gate_up_position (open)). Position 0 is the hard stop used for homing.
     public void lift_gate(boolean wait_till_completion, DcMotor Gate, DcMotor Intake) {
         Gate.setTargetPosition(gate_up_position);
         Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
@@ -144,11 +153,39 @@ public class ftc_2025_functions extends LinearOpMode {
         Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
         Gate.setPower(gate_move_power);
     }
-    public void zero_gate(DcMotor Gate) {
-        Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // this spot = 0
-        Gate.setTargetPosition(gate_closed_position);           // then hold at the closed position
-        Gate.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        Gate.setPower(gate_move_power);
+    // Unjam with the flywheel and intake, force the gate into the hard stop, then zero it
+    public void zero_gate(DcMotor Gate, DcMotor Intake, DcMotorEx Shoot) {
+        // 1. Short reverse pulse on the flywheel
+        Shoot.setPower(unjam_shooter_pwr);
+        sleep(unjam_shooter_ms);
+        Shoot.setPower(0);
+
+        // 2. Short reverse pulse on the intake
+        Intake.setPower(unjam_intake_pwr);
+        sleep(unjam_intake_ms);
+        Intake.setPower(0);
+
+        if (shouldStop()) return;
+
+        // 3. Push the gate into the hard stop until it stops moving
+        Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        Gate.setPower(gate_home_pwr);
+
+        long start = System.currentTimeMillis();
+        int last_pos = Gate.getCurrentPosition();
+        while (System.currentTimeMillis() - start < gate_home_timeout_ms && !shouldStop()) {
+            sleep(50);
+            int pos = Gate.getCurrentPosition();
+            boolean stalled = Math.abs(pos - last_pos) <= 2;
+            if (stalled && System.currentTimeMillis() - start >= gate_home_min_ms) break;
+            last_pos = pos;
+        }
+        Gate.setPower(0);
+        if (shouldStop()) return;
+
+        // 4. This spot = 0, then hold at the closed position
+        Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        close_gate(Gate);
     }
 
     // Movement Functions

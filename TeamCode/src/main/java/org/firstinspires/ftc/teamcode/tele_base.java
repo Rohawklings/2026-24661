@@ -66,10 +66,6 @@ public abstract class tele_base extends LinearOpMode {
     static final double TRIGGER_DEADBAND = 0.05;
 
     private int manualZeroState = 0;
-    private ElapsedTime manualZeroTimer = new ElapsedTime();
-    static final double MANUAL_ZERO_MS = 1500;
-    static final double MANUAL_ZERO_STALL_MS = 250;
-    static final double MANUAL_ZERO_MAX_TRAVEL = 1.5;
     static final long GATE_MOVE_TIMEOUT_MS = 1500;
 
     // Gate hold: the gate's target is re-asserted every loop at this power, so pollen can't push it aside.
@@ -161,7 +157,6 @@ public abstract class tele_base extends LinearOpMode {
         telemetry.addData("BLUE",BLUE);
         lime = new Limelight( hardwareMap, 0) ;
         lime.setAlliance(BLUE ? 1 : 2);
-        DcMotorEx gateEx = (DcMotorEx) Gate;
         DcMotorEx intakeEx = (DcMotorEx) Intake;
 
         List<DcMotor> allMotors = Arrays.asList(
@@ -182,8 +177,8 @@ public abstract class tele_base extends LinearOpMode {
         initFollower();
         waitForStart();
 
-        // Home against the hard stop (zero), then go up to the open position and back down to closed.
-        homeGate(Gate, Intake, gateEx, depollinator,depollinator2, power_adj);
+        // Unjam, home against the hard stop (zero), then go up to open and back down to closed.
+        homeGate(Gate, Intake, Shoot, depollinator, depollinator2);
 
         // Whatever way the robot is facing right now becomes field-forward. Captured once, never reset.
         follower.update();
@@ -277,7 +272,13 @@ public abstract class tele_base extends LinearOpMode {
                 spit_shooter(Shoot);
                 stickIdleTimer.reset();
             }
-            if (faceReady(FACE_X, faceNow))  homeGate(Gate, Intake, gateEx, depollinator,depollinator2, power_adj);;
+            if (faceReady(FACE_X, faceNow)) {
+                releaseHold();
+                follower.manual(ManualDrive.fieldCentric(0, 0, 0, 0));
+                follower.update();
+                homeGate(Gate, Intake, Shoot, depollinator, depollinator2);
+                stickIdleTimer.reset();
+            }
 
             if (gamepad1.dpadDownWasPressed()) {
                 adjustShooterRpm(-50, "dpad-down");
@@ -329,42 +330,26 @@ public abstract class tele_base extends LinearOpMode {
         follower.update();
     }
 
-    /** Homes the gate against its hard stop (same stall logic as the X re-zero), zeroes there,
-     *  then drives to the set positions: open (gate_up_position), then closed (0). */
-    private void homeGate(DcMotor Gate, DcMotor Intake, DcMotorEx gateEx, Servo depollinator,Servo depollinator2, double power_adj) {
+    /** Unjams, homes the gate on its hard stop, then drives it open and closed. */
+    private void homeGate(DcMotor Gate, DcMotor Intake, DcMotorEx Shoot,
+                          Servo depollinator, Servo depollinator2) {
         depollinator.setPosition(0.1);
         depollinator2.setPosition(0.1);
-        Intake.setPower(0);
+        depol = false;
+        gateHold = false;
+        shoot_toggle = false;   // zeroing stops the flywheel
 
-        // --- 1. Drive into the hard stop until stall / travel limit / timeout ---
-        Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        Gate.setDirection(DcMotor.Direction.FORWARD);
-        Gate.setPower(ftc_fns.init_gate_lift_pwr * power_adj);
-
-        ElapsedTime t = new ElapsedTime();
-        while (opModeIsActive() && !isStopRequested()) {
-            boolean stalled = t.milliseconds() > MANUAL_ZERO_STALL_MS && Math.abs(gateEx.getVelocity()) < 10;
-            boolean overTravel = Gate.getCurrentPosition() < -(int) (ftc_fns.gate_up_position * MANUAL_ZERO_MAX_TRAVEL);
-            boolean timedOut = t.milliseconds() >= MANUAL_ZERO_MS;
-            if (stalled || overTravel || timedOut) break;
-        }
-        Gate.setPower(0);
-
-        // --- 2. Hard stop = position 0 ---
-        ftc_fns.zero_gate(Gate);
+        // Reverse flywheel, reverse intake, push into the hard stop, zero
+        ftc_fns.zero_gate(Gate, Intake, Shoot);
         gate_zeroed = true;
 
-        // --- 3. Go UP to the set open position ---
         openGate(Gate, Intake);
         waitForGate(Gate);
-
-        // --- 4. Go back DOWN to the set closed position ---
         closeGate(Gate);
         waitForGate(Gate);
 
         gateToggleOpen = false;
-        mark("gate homed: hard stop -> open -> closed");
+        mark("gate homed: unjam -> hard stop -> open -> closed");
     }
 
     /** Open the gate and remember its target so it can be held there. */
@@ -655,33 +640,6 @@ public abstract class tele_base extends LinearOpMode {
         boostArmed = false;
         closeGate(Gate);
         waitForGate(Gate);
-    }
-
-    /** X: non-blocking manual gate re-zero. State 0 = start, state 1 = wait for stall / travel limit / timeout. */
-    private void zeroGate(DcMotor Gate, DcMotor Intake, DcMotorEx gateEx, double power_adj) {
-        if (manualZeroState == 0) {
-            mark("X gate re-zero");
-            gateHold = false;
-            gateToggleOpen = false;
-            Gate.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-            Gate.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-            Gate.setDirection(DcMotor.Direction.FORWARD);
-            Gate.setPower(ftc_fns.init_gate_lift_pwr * power_adj);
-            Intake.setPower(0);
-            manualZeroTimer.reset();
-            manualZeroState = 1;
-        } else if (manualZeroState == 1) {
-            double t = manualZeroTimer.milliseconds();
-            boolean stalled = t > MANUAL_ZERO_STALL_MS && Math.abs(gateEx.getVelocity()) < 10;
-            boolean overTravel = Gate.getCurrentPosition() < -(int) (ftc_fns.gate_up_position * MANUAL_ZERO_MAX_TRAVEL);
-            boolean timedOut = t >= MANUAL_ZERO_MS;
-            if (stalled || overTravel || timedOut) {
-                ftc_fns.zero_gate(Gate);
-                closeGate(Gate);
-                manualZeroState = 0;
-                mark("gate zeroed (" + (stalled ? "stall" : overTravel ? "travel limit" : "timeout") + ")");
-            }
-        }
     }
 
     // =====================================================================

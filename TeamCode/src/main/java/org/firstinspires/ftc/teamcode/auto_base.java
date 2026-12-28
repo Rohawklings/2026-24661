@@ -97,7 +97,7 @@ public abstract class auto_base extends LinearOpMode {
         tuneDuringInit();   // adjust the route with gamepad1 until Start is pressed
         if (isStopRequested()) return;
 
-        fns.zero_gate(gate);
+        fns.zero_gate(gate, intake, shoot);   // unjam, push into the hard stop, zero
         closeGate();   // start holding the gate closed (same as teleop's gate hold)
         depol1.setPosition(DEPOL_RETRACTED);
         depol2.setPosition(DEPOL_RETRACTED);
