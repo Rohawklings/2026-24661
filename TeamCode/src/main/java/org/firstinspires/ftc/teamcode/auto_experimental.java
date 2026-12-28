@@ -39,6 +39,7 @@ public class auto_experimental extends LinearOpMode {
     static long SPINUP_TIMEOUT_MS = 2000;
 
     private Follower follower;
+    private TelemetryCsv csv;
     private DcMotor[] drive;
     private DcMotorEx shoot;
     private DcMotor intake, gate;
@@ -84,6 +85,9 @@ public class auto_experimental extends LinearOpMode {
         telemetry.update();
         waitForStart();
         if (isStopRequested()) return;
+
+        csv = new TelemetryCsv(this, "auto_experimental", follower, lime);
+        csv.start();
 
         fns.zero_gate(gate, intake, shoot);   // unjam, push into the hard stop, zero
         closeGate();
@@ -149,6 +153,7 @@ public class auto_experimental extends LinearOpMode {
         follower.stop();
         intake.setPower(0);
         shoot.setPower(0);
+        csv.close();
     }
 
     private Pose towardIntake(Pose from, double headingDeg, double inches) {
@@ -233,6 +238,7 @@ public class auto_experimental extends LinearOpMode {
 
     private void aimAndShoot(Pose spot) {
         if (!opModeIsActive()) return;
+        csv.event("aim and shoot start");
         intake.setPower(0);
 
         follower.manual(ManualDrive.fieldCentric(0, 0, 0, 0));
@@ -242,6 +248,8 @@ public class auto_experimental extends LinearOpMode {
                 lime, telemetry, gamepad1);
         boolean aimed = result.isSuccess();
         aimStatus = aimed ? "OK" : "FAILED, tags seen: " + lime.getTagCount();
+        csv.state = "aim " + aimStatus;
+        csv.event("aim finished");
         follower.update();
 
         follower.hold(new Pose(spot.x(), spot.y(), follower.pose().heading()));
@@ -250,6 +258,7 @@ public class auto_experimental extends LinearOpMode {
 
         double dist = fns.get_dist_safe(lime, true);
         double shotRpm = Math.max(0, fns.rpm_for_distance(dist) - SHOT_RPM_OFFSET);
+        csv.state = "aim " + aimStatus + " shotDist=" + dist + " shotRpm=" + shotRpm;
 
         reversePulse();
         fns.set_shooter_speed(shotRpm, true, shoot, telemetry, gamepad1);

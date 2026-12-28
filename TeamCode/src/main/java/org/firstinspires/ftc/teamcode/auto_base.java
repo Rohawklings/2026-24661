@@ -46,6 +46,7 @@ public abstract class auto_base extends LinearOpMode {
     static long SPINUP_TIMEOUT_MS = 2000;
 
     private Follower follower;
+    private TelemetryCsv csv;
     private DcMotor[] drive;
     private DcMotorEx shoot;
     private DcMotor intake, gate;
@@ -96,6 +97,9 @@ public abstract class auto_base extends LinearOpMode {
 
         tuneDuringInit();   // adjust the route with gamepad1 until Start is pressed
         if (isStopRequested()) return;
+
+        csv = new TelemetryCsv(this, "auto_base", follower, lime);
+        csv.start();
 
         fns.zero_gate(gate, intake, shoot);   // unjam, push into the hard stop, zero
         closeGate();   // start holding the gate closed (same as teleop's gate hold)
@@ -155,6 +159,7 @@ public abstract class auto_base extends LinearOpMode {
         follower.stop();
         intake.setPower(0);
         shoot.setPower(0);
+        csv.close();
     }
 
     // ---- Init tuning (gamepad1, no extra libraries) ----
@@ -280,6 +285,7 @@ public abstract class auto_base extends LinearOpMode {
 
     private void aimAndShoot(Pose spot) {
         if (!opModeIsActive()) return;
+        csv.event("aim and shoot start");
         intake.setPower(0);
 
         // Release Pedro's hold the same way teleop does, then run the teleop auto aim
@@ -290,6 +296,8 @@ public abstract class auto_base extends LinearOpMode {
                 lime, telemetry, gamepad1);
         boolean aimed = result.isSuccess();
         aimStatus = aimed ? "OK" : "FAILED, tags seen: " + lime.getTagCount();
+        csv.state = "aim " + aimStatus;
+        csv.event("aim finished");
         follower.update();
 
         // Keep the aimed heading, but return to the spot if aiming or a push moved us
@@ -300,6 +308,7 @@ public abstract class auto_base extends LinearOpMode {
 
         double dist = fns.get_dist_safe(lime, true);
         double shotRpm = Math.max(0, fns.rpm_for_distance(dist) - SHOT_RPM_OFFSET);
+        csv.state = "aim " + aimStatus + " shotDist=" + dist + " shotRpm=" + shotRpm;
         telemetry.addData("Aim", aimStatus);
         telemetry.addData("Shot dist / rpm", "%.2f / %.0f", dist, shotRpm);
         telemetry.update();

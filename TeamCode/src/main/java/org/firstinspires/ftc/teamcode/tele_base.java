@@ -120,7 +120,14 @@ public abstract class tele_base extends LinearOpMode {
     private double lastShotDist = 0, lastShotRpm = 0;
     private int pipeline=1;
 
+    private TelemetryCsv csv;
+
+    // Log clearing: 0 = normal, 1 = wait for X+Y+A+B, 2 = wait for release,
+    // 3 = wait for Y, 4 = cleared, wait for release
+    private int clearStage = 0;
+
     private void mark(String action) {
+        if (csv != null) csv.event(action);
         lastAction = action;
         lastActionAt = getRuntime();
     }
@@ -176,6 +183,8 @@ public abstract class tele_base extends LinearOpMode {
 
         initFollower();
         waitForStart();
+        csv = new TelemetryCsv(this, "tele_base", follower, lime);
+        csv.start();
 
         // Unjam, home against the hard stop (zero), then go up to open and back down to closed.
         homeGate(Gate, Intake, Shoot, depollinator, depollinator2);
@@ -192,6 +201,15 @@ public abstract class tele_base extends LinearOpMode {
 
             if (abortRequested) {
                 abortSoftReset(FrontLeft, FrontRight, BackLeft, BackRight, Shoot, Intake, Gate, depollinator,depollinator2);
+                continue;
+            }
+
+            // ---- Logitech button: lock all controls until the log clear sequence is done ----
+            if (gamepad1.guideWasPressed() && clearStage == 0) {
+                startClearMode(Shoot, Intake, Gate);
+            }
+            if (clearStage != 0) {
+                runClearMode(Intake, Gate);
                 continue;
             }
 
@@ -240,6 +258,10 @@ public abstract class tele_base extends LinearOpMode {
                 telemetryDepollinator(depollinator);
                 telemetryLimelight();
                 telemetryButtons();
+                csv.state = "shooterOn=" + shoot_toggle + " gateOpen=" + gateToggleOpen
+                        + " aim=" + aimSuccesses + "/" + aimAttempts + " shots=" + shotCount
+                        + " shotDist=" + lastShotDist + " shotRpm=" + lastShotRpm
+                        + " botCentric=" + botCentric + " hold=" + holding + " blue=" + BLUE;
                 telemetry.update();
             }
 
@@ -301,6 +323,7 @@ public abstract class tele_base extends LinearOpMode {
         }
 
         watchdog.interrupt();
+        csv.close();
     }
 
     // =====================================================================
@@ -414,6 +437,7 @@ public abstract class tele_base extends LinearOpMode {
         holding = false;
         stickIdleTimer.reset();
         manualZeroState = 0;
+        clearStage = 0;
         gateTriggerPrev = false;
         gateToggleOpen = false;
         shoot_toggle = false;
@@ -424,6 +448,67 @@ public abstract class tele_base extends LinearOpMode {
         abort = false;
         abortRequested = false;
         mark("ABORT: soft reset");
+    }
+
+    // =====================================================================
+    // LOG CLEAR (Logitech button, then X+Y+A+B together, then Y)
+    // =====================================================================
+    private void startClearMode(DcMotorEx Shoot, DcMotor Intake, DcMotor Gate) {
+        clearStage = 1;
+        releaseHold();
+        Shoot.setVelocity(0);
+        Shoot.setPower(0);
+        Intake.setPower(0);
+        shoot_toggle = false;
+        boostCount = 0;
+        boostArmed = false;
+        gateToggleOpen = false;
+        closeGate(Gate);
+        mark("controls LOCKED for log clear");
+    }
+
+    /** Runs instead of the normal controls while locked. */
+    private void runClearMode(DcMotor Intake, DcMotor Gate) {
+        // Read every press so nothing is left waiting to fire after unlocking
+        boolean yPressed = gamepad1.yWasPressed();
+        gamepad1.xWasPressed(); gamepad1.aWasPressed(); gamepad1.bWasPressed();
+        gamepad1.leftBumperWasPressed(); gamepad1.leftStickButtonWasPressed();
+        gamepad1.dpadUpWasPressed(); gamepad1.dpadDownWasPressed();
+        gamepad1.dpadLeftWasPressed(); gamepad1.dpadRightWasPressed();
+        gamepad1.backWasPressed(); gamepad1.guideWasPressed();
+
+        follower.manual(ManualDrive.fieldCentric(0, 0, 0, 0));
+        follower.update();
+        Intake.setPower(0);
+        enforceGate(Gate);
+
+        boolean allDown = gamepad1.x && gamepad1.y && gamepad1.a && gamepad1.b;
+        boolean anyDown = gamepad1.x || gamepad1.y || gamepad1.a || gamepad1.b;
+
+        if (clearStage == 1 && allDown) {
+            clearStage = 2;
+        } else if (clearStage == 2 && !anyDown) {
+            clearStage = 3;
+        } else if (clearStage == 3 && yPressed && !gamepad1.x && !gamepad1.a && !gamepad1.b) {
+            mark(csv.clear() ? "log CLEARED" : "log clear FAILED");
+            clearStage = 4;
+        } else if (clearStage == 4 && !anyDown) {
+            clearStage = 0;
+            Arrays.fill(facePending, -1);
+            chordLatched = false;
+            gateTriggerPrev = gamepad1.right_trigger > TRIGGER_DEADBAND;
+            intakeHeldPrev = false;
+            stickIdleTimer.reset();
+            nextTelemetryMs = System.currentTimeMillis() + 1500;   // leave the result on screen
+        }
+
+        String message = clearStage == 1 ? "Press X+Y+A+B together"
+                : clearStage == 2 ? "Release all buttons"
+                : clearStage == 3 ? "Press Y to erase the log"
+                : lastAction;
+        telemetry.addData("CONTROLS LOCKED", message);
+        telemetry.addLine("Start+Back cancels");
+        telemetry.update();
     }
 
     private void cyclePipeline() {
@@ -751,7 +836,7 @@ public abstract class tele_base extends LinearOpMode {
     private static final long MOVING_FEED_TIMEOUT_MS = AUTO_FEED_MS + 6000;
 
     // Heading controller for moving aim (tune on the robot)
-    private static final double AIM_KP = 1.6;            // turn power per radian of error
+    private static final double AIM_KP = 1.2;            // turn power per radian of error
     private static final double AIM_KD = 0.08;           // damping
     private static final double AIM_KFF = 0.25;          // turns ahead while strafing
     private static final double AIM_KS = 0.07;           // overcomes friction
