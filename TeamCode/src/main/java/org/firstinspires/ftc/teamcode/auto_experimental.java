@@ -21,16 +21,12 @@ public class auto_experimental extends LinearOpMode {
     ftc_2025_functions fns = new ftc_2025_functions();
 
     static double FIRST_HEADING_DEG = 0;   // right turn from the 90 deg start
-    static double A_NUDGE_IN = 2;
-    static double A_PUSH_IN = 2;
-    static double B_BACK_IN = 4;
-    static double B_PUSH_IN = 5;
+    static double A_FORWARD_IN = 4;   // forward drive at the first depollinate spot
+    static double B_FORWARD_IN = 5;   // forward drive at the second depollinate spot
     static double DEPOL_RETRACTED = 0.1;
     static double DEPOL_DEPLOYED = 0.5;
     static long DEPOL_MS = 500;
-    static long INTAKE_MS = 1200; //1200
-    static double CURVE_X = 125;   // bend of the second drive: 85 = straight, 45 = bend the other way
-    static double CURVE_Y = 70;
+    static long INTAKE_MS = 1200;
 
     static double SHOT_RPM_OFFSET = 50.0;
     static boolean SHOOT_IF_AIM_FAILS = true;
@@ -97,56 +93,60 @@ public class auto_experimental extends LinearOpMode {
 
         PoseFactory pf = PoseFactory.degrees();
         Pose start = pf.of(56, 8, 90);
-        Pose path1End = pf.of(6.969, 8.1742, 90); //180
-        Pose point2 = pf.of(65.1242, 131.4217, -90);
-        Pose point3Start = pf.of(65.1242, 131.4217, 180);
-        Pose point3 = pf.of(101.3294, 47.9226, 180);
-        Pose point4 = pf.of(55.2723, 11.6073, 90);
-        Pose point5Start = pf.of(55.2723, 11.6073, 180);
-        Pose point5 = pf.of(104.1925, 97.7729, 180);
+        Pose path1End = pf.of(6.969, 8.1742, 90);   // only sets the first drive's length
+
+        // Pedro visualizer points
+        Pose path1 = pf.of(93.6998, 13.4526, -90);
+        Pose path1Control1 = pf.of(122.8762, 58.1364, 0);
+        Pose point2Start = pf.of(93.6998, 13.4526, 0);
+        Pose point2 = pf.of(126.6379, 96.3277, 0);
+        Pose point2Control1 = pf.of(125.4776, 40.6692, 0);
+        Pose point3Start = pf.of(126.6379, 96.3277, 0);
+        Pose point3 = pf.of(85.2394, 130.6626, 90);
+        Pose point4Start = pf.of(85.2394, 130.6626, 0);
+        Pose point4 = pf.of(130.9213, 45.5794, 90);
+        Pose point4Control1 = pf.of(112.2336, 90.958, 0);
 
         follower.setPose(start);
         follower.update();
 
+        // 1) Shoot the preload
         aimAndShoot(start);
         turnTo(start);
 
+        // 2) Turn right, drive forwards while intaking
         double dist = Math.hypot(path1End.x() - start.x(), path1End.y() - start.y());
         Pose turned = pf.of(start.x(), start.y(), FIRST_HEADING_DEG);
-        Pose pickup = towardIntake(turned, FIRST_HEADING_DEG, -dist);   // negative = drive forwards
+        Pose pickup = towardIntake(turned, FIRST_HEADING_DEG, -dist);   // negative = forwards
         turnTo(turned);
         intake.setPower(1.0);
         moveTo(turned, pickup);
         holdFor(INTAKE_MS);
         intake.setPower(0);
 
-        // Same curve to point2, with the robot turned 180 so the other end leads
-        Pose flippedFrom = pf.of(pickup.x(), pickup.y(), FIRST_HEADING_DEG); //+ 180
-        Pose flippedTo = pf.of(point2.x(), point2.y(), 90);
-        turnTo(flippedFrom);
-        followCurve(flippedFrom, pf.of(CURVE_X, CURVE_Y, 0), flippedTo);
-        turnTo(point2);   // face the shooting direction again
-        aimAndShoot(point2);
-        turnTo(point2);
+        // 3) Visualizer move 1 (starts where the robot is, not at the visualizer's start point)
+        followCurve(pickup, path1Control1, path1);
+        aimAndShoot(path1);
+        turnTo(path1);
 
-        Pose nudge = towardIntake(point2, -90, A_NUDGE_IN);
-        Pose push = towardIntake(point2, -90, A_NUDGE_IN + A_PUSH_IN);
-        moveTo(point2, nudge);
-        depollinate(nudge, push, point2);
-        aimAndShoot(point2);
-        turnTo(point2);
+        // 4) Depollinate, then shoot
+        depollinate(path1, towardIntake(path1, -90, -A_FORWARD_IN), path1);
+        aimAndShoot(path1);
+        turnTo(path1);
 
+        // 5) Visualizer move 2, then depollinate
+        turnTo(point2Start);
+        followCurve(point2Start, point2Control1, point2);
+        depollinate(point2, towardIntake(point2, 0, -B_FORWARD_IN), point2);
+
+        // 6) Visualizer move 3, then shoot
         followLine(point3Start, point3);
-        Pose back = towardIntake(point3, 180, -B_BACK_IN);
-        Pose forward = towardIntake(back, 180, B_PUSH_IN);
-        moveTo(point3, back);
-        depollinate(back, forward, back);
+        aimAndShoot(point3);
+        turnTo(point3);
 
-        followLine(back, point4);
-        aimAndShoot(point4);
-        turnTo(point4);
-
-        followLine(point5Start, point5);
+        // 7) Visualizer move 4: park
+        turnTo(point4Start);
+        followCurve(point4Start, point4Control1, point4);
 
         while (opModeIsActive()) {
             tick();
@@ -274,7 +274,7 @@ public class auto_experimental extends LinearOpMode {
         double shotRpm = Math.max(0, fns.rpm_for_distance(dist) - SHOT_RPM_OFFSET);
         csv.state = "aim " + aimStatus + " shotDist=" + dist + " shotRpm=" + shotRpm;
 
-        reversePulse();
+        // reversePulse();
         fns.set_shooter_speed(shotRpm, true, shoot, telemetry, gamepad1);
 
         double targetTps = fns.convert_rpm_to_tps(shotRpm);

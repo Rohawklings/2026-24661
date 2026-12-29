@@ -313,7 +313,7 @@ public abstract class auto_base extends LinearOpMode {
         telemetry.addData("Shot dist / rpm", "%.2f / %.0f", dist, shotRpm);
         telemetry.update();
 
-        reversePulse();   // brief reverse right before shooting, like teleop
+        // reversePulse();   // brief reverse right before shooting, like teleop
         fns.set_shooter_speed(shotRpm, true, shoot, telemetry, gamepad1);
 
         // Make sure the flywheel is up to speed before the gate opens

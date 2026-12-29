@@ -801,7 +801,7 @@ public abstract class tele_base extends LinearOpMode {
             double shotRpm = Math.max(0, ftc_fns.rpm_for_distance(dist) - 50.0); // table result minus 50 RPM
             lastShotDist = dist;
             lastShotRpm = shotRpm;
-            reversePulse(Shoot, Intake);   // brief reverse right before shooting
+            // reversePulse(Shoot, Intake);   // brief reverse right before shooting
             ftc_fns.set_shooter_speed(
                     shotRpm,
                     true, Shoot, telemetry, gamepad1);

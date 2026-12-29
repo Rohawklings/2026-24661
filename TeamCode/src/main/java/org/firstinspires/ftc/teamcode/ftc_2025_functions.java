@@ -19,8 +19,8 @@ public class ftc_2025_functions extends LinearOpMode {
 
     // Initialization
     public double init_gate_lift_pwr = -0.2;
-    public int gate_closed_position = 85;    // resting closed position, a bit above the hard stop (0)
-    public int gate_up_position  = 340;      // open position
+    public int gate_closed_position = 75;    // resting closed position, a bit above the hard stop (0)
+    public int gate_up_position  = 240;      // open position
 
     // Gate zeroing (tune on the robot)
     public double unjam_shooter_pwr = -0.3;
