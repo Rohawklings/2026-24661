@@ -20,7 +20,7 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 public class auto_experimental extends LinearOpMode {
     ftc_2025_functions fns = new ftc_2025_functions();
 
-    static double FIRST_HEADING_DEG = 0;
+    static double FIRST_HEADING_DEG = 0;   // right turn from the 90 deg start
     static double A_NUDGE_IN = 2;
     static double A_PUSH_IN = 2;
     static double B_BACK_IN = 4;
@@ -28,7 +28,9 @@ public class auto_experimental extends LinearOpMode {
     static double DEPOL_RETRACTED = 0.1;
     static double DEPOL_DEPLOYED = 0.5;
     static long DEPOL_MS = 500;
-    static long INTAKE_MS = 1200;
+    static long INTAKE_MS = 300; //1200
+    static double CURVE_X = 125;   // bend of the second drive: 85 = straight, 45 = bend the other way
+    static double CURVE_Y = 70;
 
     static double SHOT_RPM_OFFSET = 50.0;
     static boolean SHOOT_IF_AIM_FAILS = true;
@@ -95,14 +97,13 @@ public class auto_experimental extends LinearOpMode {
 
         PoseFactory pf = PoseFactory.degrees();
         Pose start = pf.of(56, 8, 90);
-        Pose path1End = pf.of(6.969, 8.1742, 180);
-        Pose point2Start = pf.of(6.969, 8.1742, 0);
-        Pose point2 = pf.of(46.8758, 131.4217, -90);
-        Pose point3Start = pf.of(46.8758, 131.4217, 0);
-        Pose point3 = pf.of(10.6706, 47.9226, 0);
-        Pose point4 = pf.of(56.7277, 11.6073, 90);
-        Pose point5Start = pf.of(56.7277, 11.6073, 0);
-        Pose point5 = pf.of(7.8075, 97.7729, 0);
+        Pose path1End = pf.of(6.969, 8.1742, 90); //180
+        Pose point2 = pf.of(65.1242, 131.4217, -90);
+        Pose point3Start = pf.of(65.1242, 131.4217, 180);
+        Pose point3 = pf.of(101.3294, 47.9226, 180);
+        Pose point4 = pf.of(55.2723, 11.6073, 90);
+        Pose point5Start = pf.of(55.2723, 11.6073, 180);
+        Pose point5 = pf.of(104.1925, 97.7729, 180);
 
         follower.setPose(start);
         follower.update();
@@ -112,14 +113,19 @@ public class auto_experimental extends LinearOpMode {
 
         double dist = Math.hypot(path1End.x() - start.x(), path1End.y() - start.y());
         Pose turned = pf.of(start.x(), start.y(), FIRST_HEADING_DEG);
-        Pose pickup = towardIntake(turned, FIRST_HEADING_DEG, dist);
+        Pose pickup = towardIntake(turned, FIRST_HEADING_DEG, -dist);   // negative = drive forwards
         turnTo(turned);
         intake.setPower(1.0);
         moveTo(turned, pickup);
         holdFor(INTAKE_MS);
         intake.setPower(0);
 
-        followLine(point2Start, point2);
+        // Same curve to point2, with the robot turned 180 so the other end leads
+        Pose flippedFrom = pf.of(pickup.x(), pickup.y(), FIRST_HEADING_DEG + 180);
+        Pose flippedTo = pf.of(point2.x(), point2.y(), 90);
+        turnTo(flippedFrom);
+        followCurve(flippedFrom, pf.of(CURVE_X, CURVE_Y, 0), flippedTo);
+        turnTo(point2);   // face the shooting direction again
         aimAndShoot(point2);
         turnTo(point2);
 
@@ -131,8 +137,8 @@ public class auto_experimental extends LinearOpMode {
         turnTo(point2);
 
         followLine(point3Start, point3);
-        Pose back = towardIntake(point3, 0, -B_BACK_IN);
-        Pose forward = towardIntake(back, 0, B_PUSH_IN);
+        Pose back = towardIntake(point3, 180, -B_BACK_IN);
+        Pose forward = towardIntake(back, 180, B_PUSH_IN);
         moveTo(point3, back);
         depollinate(back, forward, back);
 
@@ -188,6 +194,14 @@ public class auto_experimental extends LinearOpMode {
     private void followLine(Pose from, Pose to) {
         if (!opModeIsActive()) return;
         Path path = Paths.line(from, to)
+                .linear(from, to)
+                .with(Constants.foresightConfig.maxPathSpeed.at(DRIVE_SPEED));
+        run(path, to, PATH_TIMEOUT_MS);
+    }
+
+    private void followCurve(Pose from, Pose control, Pose to) {
+        if (!opModeIsActive()) return;
+        Path path = Paths.curve(from, control, to)
                 .linear(from, to)
                 .with(Constants.foresightConfig.maxPathSpeed.at(DRIVE_SPEED));
         run(path, to, PATH_TIMEOUT_MS);
