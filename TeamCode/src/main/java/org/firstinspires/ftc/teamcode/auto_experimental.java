@@ -28,7 +28,7 @@ public class auto_experimental extends LinearOpMode {
     static double DEPOL_RETRACTED = 0.1;
     static double DEPOL_DEPLOYED = 0.5;
     static long DEPOL_MS = 500;
-    static long INTAKE_MS = 300; //1200
+    static long INTAKE_MS = 1200; //1200
     static double CURVE_X = 125;   // bend of the second drive: 85 = straight, 45 = bend the other way
     static double CURVE_Y = 70;
 
@@ -121,7 +121,7 @@ public class auto_experimental extends LinearOpMode {
         intake.setPower(0);
 
         // Same curve to point2, with the robot turned 180 so the other end leads
-        Pose flippedFrom = pf.of(pickup.x(), pickup.y(), FIRST_HEADING_DEG + 180);
+        Pose flippedFrom = pf.of(pickup.x(), pickup.y(), FIRST_HEADING_DEG); //+ 180
         Pose flippedTo = pf.of(point2.x(), point2.y(), 90);
         turnTo(flippedFrom);
         followCurve(flippedFrom, pf.of(CURVE_X, CURVE_Y, 0), flippedTo);
