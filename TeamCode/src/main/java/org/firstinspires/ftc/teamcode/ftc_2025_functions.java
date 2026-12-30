@@ -46,7 +46,7 @@ public class ftc_2025_functions extends LinearOpMode {
     public long gate_move_timeout_ms = 1500;        // give up waiting for gate after this
     public long lime_read_timeout_ms = 300;         // give up on a limelight reading after this
     public long max_aim_ms = 6000;                  // total time cap for one auto_aim call
-    public double gate_move_power = 0.7;            // gate never runs faster than this
+    public double gate_move_power = 0.5;            // gate never runs faster than this
 
     // --------------- Shot table (near shots) --------------
     // Reported distance -> flywheel rpm to COMMAND (the final number, so no SHOOTER_SCALE on top).

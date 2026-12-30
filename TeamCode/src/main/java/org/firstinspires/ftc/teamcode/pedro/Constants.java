@@ -22,14 +22,16 @@ import java.util.OptionalDouble;
 
 public class Constants {
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
-        c.name.set("odo");
-        c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
-        c.xPodOffset.set(4.691754438745694);
-        c.yPodOffset.set(-3.4426540464866817);
-        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
-        c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
-        c.globalDistanceUnit.set(DistanceUnit.INCH);
-        c.offsetUnits.set(DistanceUnit.INCH);
+        
+            c.name.set("odo");
+            c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
+            c.xPodOffset.set(1.9680523309181994);
+            c.yPodOffset.set(-1.8528067220853068);
+            c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
+            c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
+            c.globalDistanceUnit.set(DistanceUnit.INCH);
+            c.offsetUnits.set(DistanceUnit.INCH);
+
     });
 
     public static MecanumConfig drivetrainConfig = new MecanumConfig(c -> {
