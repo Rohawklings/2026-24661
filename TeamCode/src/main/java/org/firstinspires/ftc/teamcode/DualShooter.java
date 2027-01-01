@@ -37,7 +37,7 @@ public class DualShooter {
                     } catch (InvocationTargetException e) {
                         throw e.getCause();
                     }
-                });
+                }); //newcommitlol
     }
 
     /** The direction outtake2 needs when outtake is set to d. */
