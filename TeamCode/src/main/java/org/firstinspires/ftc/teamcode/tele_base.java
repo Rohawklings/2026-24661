@@ -153,7 +153,7 @@ public abstract class tele_base extends LinearOpMode {
         DcMotor FrontRight = hardwareMap.get(DcMotor.class, "RUmotor");
         DcMotor BackLeft = hardwareMap.get(DcMotor.class, "LBmotor");
         DcMotor BackRight = hardwareMap.get(DcMotor.class, "RBmotor");
-        DcMotorEx Shoot = hardwareMap.get(DcMotorEx.class, "outtake");
+        DcMotorEx Shoot = DualShooter.create(hardwareMap);   // outtake + outtake2
         DcMotor Intake = hardwareMap.get(DcMotor.class, "intake");
         DcMotor Gate = hardwareMap.get(DcMotor.class, "transfer");
         Servo depollinator= hardwareMap.get(Servo.class, "depop");

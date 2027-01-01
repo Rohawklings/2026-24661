@@ -60,7 +60,7 @@ public class auto_experimental extends LinearOpMode {
         DcMotor backLeft = hardwareMap.get(DcMotor.class, "LBmotor");
         DcMotor backRight = hardwareMap.get(DcMotor.class, "RBmotor");
         drive = new DcMotor[]{frontLeft, frontRight, backLeft, backRight};
-        shoot = hardwareMap.get(DcMotorEx.class, "outtake");
+        shoot = DualShooter.create(hardwareMap);   // outtake + outtake2
         intake = hardwareMap.get(DcMotor.class, "intake");
         gate = hardwareMap.get(DcMotor.class, "transfer");
         depol1 = hardwareMap.get(Servo.class, "depop");
