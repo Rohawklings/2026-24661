@@ -22,7 +22,7 @@ import java.util.OptionalDouble;
 
 public class Constants {
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
-        
+
             c.name.set("odo");
             c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
             c.xPodOffset.set(1.9680523309181994);

@@ -96,9 +96,9 @@ public class auto_experimental extends LinearOpMode {
         Pose path1End = pf.of(6.969, 8.1742, 90);   // only sets the first drive's length
 
         // Pedro visualizer points
-        Pose path1 = pf.of(93.6998, 13.4526, -90);
-        Pose path1Control1 = pf.of(122.8762, 58.1364, 0);
-        Pose point2Start = pf.of(93.6998, 13.4526, 0);
+        Pose path1 = pf.of(116.3622, 13.4526, -90);          //       Pose path1 = pf.of(116.3622, 13.4526, -90);
+        Pose path1Control1 = pf.of(87.1858, 58.1364, 180);   // was x = 122.8762
+        Pose point2Start = pf.of(116.3622, 13.4526, 0);      // must match the new path1 end
         Pose point2 = pf.of(126.6379, 96.3277, 0);
         Pose point2Control1 = pf.of(125.4776, 40.6692, 0);
         Pose point3Start = pf.of(126.6379, 96.3277, 0);

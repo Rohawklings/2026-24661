@@ -19,6 +19,7 @@ public class ShooterPIDFTuning extends LinearOpMode {
     private final double[] values = {Robot.PIDF_P, 0, 0, Robot.PIDF_F, 2200};
     private int selected = 0;
     private int tableSelected = 0;
+    private boolean tableMode = false;
 
     private Robot robot;
     private boolean spinning = false;
@@ -72,43 +73,51 @@ public class ShooterPIDFTuning extends LinearOpMode {
 
     // ---- Controls ----
     private void handleMenu() {
-        if (gamepad1.dpadUpWasPressed()) selected = (selected + NAMES.length - 1) % NAMES.length;
-        if (gamepad1.dpadDownWasPressed()) selected = (selected + 1) % NAMES.length;
+        // Read every press each loop so none is left queued for the other mode
+        boolean switchMode = gamepad1.leftStickButtonWasPressed();
+        boolean delete = gamepad1.rightStickButtonWasPressed();
+        boolean b = gamepad1.bWasPressed();
+        boolean up = gamepad1.dpadUpWasPressed();
+        boolean down = gamepad1.dpadDownWasPressed();
+        boolean left = gamepad1.dpadLeftWasPressed();
+        boolean right = gamepad1.dpadRightWasPressed();
 
-        int direction = gamepad1.dpadRightWasPressed() ? 1 : gamepad1.dpadLeftWasPressed() ? -1 : 0;
-        if (direction != 0) {
-            double multiplier = gamepad1.right_trigger > 0.5 ? 10 : gamepad1.left_bumper ? 0.1 : 1;
-            values[selected] = Math.max(0, values[selected] + direction * STEPS[selected] * multiplier);
-            applyPIDF();
-            if (spinning) spinUp();
-        }
-
-        if (gamepad1.bWasPressed()) {
-            values[P] = Robot.PIDF_P;
-            values[I] = 0;
-            values[D] = 0;
-            values[F] = Robot.PIDF_F;
-            applyPIDF();
-            if (spinning) spinUp();
-            status = "PIDF reset";
+        if (switchMode) {
+            tableMode = !tableMode;
+            status = tableMode ? "TABLE mode" : "PIDF mode";
         }
 
-        // Shoot table editing
-        int tableDir = gamepad2.dpadUpWasPressed() ? -1 : gamepad2.dpadDownWasPressed() ? 1 : 0;
-        if (tableDir != 0) {
-            tableSelected = (tableSelected + tableDir + Robot.TABLE_RPM.length) % Robot.TABLE_RPM.length;
-        }
-        int rpmDir = gamepad2.dpadRightWasPressed() ? 1 : gamepad2.dpadLeftWasPressed() ? -1 : 0;
-        if (rpmDir != 0) {
-            double step = gamepad2.right_trigger > 0.5 ? 50 : gamepad2.left_bumper ? 1 : 10;
-            Robot.TABLE_RPM[tableSelected] = Math.max(0, Robot.TABLE_RPM[tableSelected] + rpmDir * step);
-            status = "table updated";
-        }
-        if (gamepad2.yWasPressed()) {
-            captureTablePoint();
-        }
-        if (gamepad2.xWasPressed()) {
-            deleteTablePoint();
+        int row = up ? -1 : down ? 1 : 0;
+        int change = right ? 1 : left ? -1 : 0;
+
+        if (tableMode) {
+            int size = Robot.TABLE_RPM.length;
+            tableSelected = (tableSelected + row + size) % size;
+            if (change != 0) {
+                double step = gamepad1.right_trigger > 0.5 ? 50 : gamepad1.left_bumper ? 1 : 10;
+                Robot.TABLE_RPM[tableSelected] =
+                        Math.max(0, Robot.TABLE_RPM[tableSelected] + change * step);
+                status = "table updated";
+            }
+            if (b) captureTablePoint();
+            if (delete && gamepad1.left_bumper) deleteTablePoint();
+        } else {
+            selected = (selected + row + NAMES.length) % NAMES.length;
+            if (change != 0) {
+                double multiplier = gamepad1.right_trigger > 0.5 ? 10 : gamepad1.left_bumper ? 0.1 : 1;
+                values[selected] = Math.max(0, values[selected] + change * STEPS[selected] * multiplier);
+                applyPIDF();
+                if (spinning) spinUp();
+            }
+            if (b) {
+                values[P] = Robot.PIDF_P;
+                values[I] = 0;
+                values[D] = 0;
+                values[F] = Robot.PIDF_F;
+                applyPIDF();
+                if (spinning) spinUp();
+                status = "PIDF reset";
+            }
         }
     }
 
@@ -229,7 +238,8 @@ public class ShooterPIDFTuning extends LinearOpMode {
             status = "no target for table";
             return;
         }
-        double rpm = values[RPM];
+        // The table holds values before the offset, which aim+fire adds back
+        double rpm = Math.max(0, values[RPM] - Robot.SHOT_RPM_OFFSET);
         int insertAt = Robot.TABLE_DIST_M.length;
         for (int i = 0; i < Robot.TABLE_DIST_M.length; i++) {
             if (Math.abs(Robot.TABLE_DIST_M[i] - dist) < 0.05) {
@@ -292,9 +302,10 @@ public class ShooterPIDFTuning extends LinearOpMode {
     }
 
     private void showTelemetry(double rpm) {
+        telemetry.addData("MODE", tableMode ? "TABLE" : "PIDF");
         telemetry.addData("Status", status);
         for (int i = 0; i < NAMES.length; i++) {
-            telemetry.addData((i == selected ? "> " : "  ") + NAMES[i], "%.2f", values[i]);
+            telemetry.addData((!tableMode && i == selected ? "> " : "  ") + NAMES[i], "%.2f", values[i]);
         }
         telemetry.addData("Actual RPM", "%.0f (error %.0f)", rpm, spinning ? values[RPM] - rpm : 0);
         telemetry.addData("Rise to 95%", riseMs < 0 ? "-" : String.format("%.0f ms", riseMs));
@@ -303,15 +314,16 @@ public class ShooterPIDFTuning extends LinearOpMode {
         for (int i = 0; i < BALL_COUNT; i++) {
             telemetry.addData("Ball " + (i + 1), "dip %.0f rpm, %.0f ms", dipRpm[i], recoveryMs[i]);
         }
-        telemetry.addLine("--- Shoot table (gamepad2) ---");
+        telemetry.addLine("--- Shoot table ---");
         telemetry.addData("Distance now", "%.2f m", robot.targetDistance());
         telemetry.addData("Table RPM for dist", "%.0f", robot.rpmForDistance(robot.targetDistance()));
         for (int i = 0; i < Robot.TABLE_DIST_M.length; i++) {
-            telemetry.addData((i == tableSelected ? ">*" : "  ") + String.format("%.2fm", Robot.TABLE_DIST_M[i]),
-                    "%.0f rpm", Robot.TABLE_RPM[i]);
+            telemetry.addData((tableMode && i == tableSelected ? ">*" : "  ")
+                    + String.format("%.2fm", Robot.TABLE_DIST_M[i]), "%.0f rpm", Robot.TABLE_RPM[i]);
         }
-        telemetry.addLine("GP1 Dpad pick/tune PIDF (RT x10, LB x0.1) | A spin X fire Y aim+fire B reset");
-        telemetry.addLine("GP2 Dpad pick row, L/R tune rpm (RT x50, LB x1) | Y capture @dist | X delete");
+        telemetry.addLine("L3 switch mode | A spin X fire Y aim+fire");
+        telemetry.addLine("PIDF: dpad pick/tune (RT x10, LB x0.1) | B reset");
+        telemetry.addLine("TABLE: dpad row/rpm (RT 50, LB 1) | B capture | LB+R3 delete");
         telemetry.addLine("RB intake | LT reverse | Start+Back stop");
         telemetry.update();
     }
